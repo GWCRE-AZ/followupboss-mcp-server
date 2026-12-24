@@ -118,7 +118,7 @@ This will:
 | Create new records | Yes | Yes |
 | Update existing records | Yes | Yes |
 | **Delete records** | **No** | Yes |
-| Tools available | 137 | 160 |
+| Tools available | 148 | 174 |
 
 **Safe Mode is the default** and recommended for most users. It gives you everything except the ability to delete data. You can switch modes at any time by changing `FUB_SAFE_MODE` in your `.env` file or AI tool config.
 
@@ -134,7 +134,7 @@ You should see:
 
 ```
   PASS  Server starts and MCP handshake succeeds
-  PASS  Lists 137 tools
+  PASS  Lists 148 tools
   PASS  Read-only API call works (account: ok)
 
 3 passed, 0 failed
@@ -382,7 +382,7 @@ Once connected, just talk to your AI tool normally. Here are some things you can
 
 > "What action plans do I have set up?"
 
-## All 160 Available Tools
+## All 174 Available Tools
 
 <details>
 <summary>Click to expand full tool list</summary>

@@ -41,6 +41,9 @@ jobs:
       - name: Import / overlay contract
         run: node tests/import-overlay.mjs
 
+      - name: Registry, request shapes, paging and sign-in limit
+        run: npm run test:offline
+
       - name: Tool count is stable
         # Guards the numbers published in README.md, package.json and the
         # GitHub repo description. These drifted apart once already (159 /
@@ -52,8 +55,8 @@ jobs:
             import("./index.js").then(m => {
               const total = m.TOOL_DEFINITIONS.length;
               const active = m.activeTools.length;
-              const EXPECTED_TOTAL = 160;
-              const EXPECTED_ACTIVE = 137;
+              const EXPECTED_TOTAL = 174;
+              const EXPECTED_ACTIVE = 148;
               let bad = false;
               if (total !== EXPECTED_TOTAL) {
                 console.error(`TOOL_DEFINITIONS is ${total}, expected ${EXPECTED_TOTAL}.`);
