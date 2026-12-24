@@ -16,6 +16,9 @@ import assert from 'assert';
 // A non-placeholder dummy key so the module loads; the guard is checked before
 // any network call, so no real FUB request is ever made by this test.
 process.env.FUB_API_KEY = 'fka_test';
+// The deployed checkout may contain a real .env whose explicit Safe Mode
+// setting must not change this default-value regression test.
+process.env.FUB_SKIP_ENV_FILE = 'true';
 // Intentionally leave FUB_SAFE_MODE unset — that is the case under test.
 delete process.env.FUB_SAFE_MODE;
 
@@ -38,8 +41,16 @@ await assert.rejects(
   'handleToolCall must block delete tools in Safe Mode (pre-1.4.0 bypass regression)'
 );
 
-// 4. Advertised tool surface must not include delete tools in Safe Mode.
-assert.ok(!m.activeTools.some(t => m.isDeleteTool(t.name)),
-  'activeTools must not advertise delete tools when Safe Mode is on');
+// 4. Advertised tool surface must not include executable hard-destructive tools.
+// The two clear-custom-field tools remain visible because their default is a
+// read-only dry run; dispatch still blocks dryRun=false while Safe Mode is on.
+const safeDryRunTools = new Set(['clearPersonCustomFields', 'clearDealCustomFields']);
+assert.ok(!m.activeTools.some(t => m.isDeleteTool(t.name) && !safeDryRunTools.has(t.name)),
+  'activeTools must not advertise executable destructive tools when Safe Mode is on');
+await assert.rejects(
+  () => m.handleToolCall('clearPersonCustomFields', { personId: 1, fields: ['Example'], dryRun: false }),
+  /disabled in Safe Mode/,
+  'Safe Mode must block an explicit custom-field clear write'
+);
 
 console.log(`safe-mode: all checks passed (${m.activeTools.length} tools advertised, deletes hidden)`);

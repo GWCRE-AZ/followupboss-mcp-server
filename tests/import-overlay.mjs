@@ -3,7 +3,11 @@
  * Verify public can be imported and extended with an overlay.
  * This is the contract that the private repo (fub-mcp) relies on.
  */
-import { createServer, startStdio, startHttp, activeTools, TOOL_DEFINITIONS, FUB_SAFE_MODE, handleToolCall } from '../index.js';
+process.env.FUB_API_KEY = 'fka_import_test_only';
+process.env.FUB_SKIP_ENV_FILE = 'true';
+const {
+  createServer, startStdio, startHttp, activeTools, TOOL_DEFINITIONS, FUB_SAFE_MODE, handleToolCall
+} = await import('../index.js');
 
 let pass = 0, fail = 0;
 const ok = (l) => { pass++; console.log(`  PASS  ${l}`); };

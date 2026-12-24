@@ -1,0 +1,1411 @@
+{
+  "generatedAt": "2026-09-01T16:29:33.046Z",
+  "source": "https://docs.followupboss.com/llms.txt",
+  "officialOperationCount": 156,
+  "operations": [
+    {
+      "key": "GET /actionPlans",
+      "method": "get",
+      "path": "/actionPlans",
+      "title": "/actionPlans",
+      "slug": "actionplans-get",
+      "description": "Get a list of Action Plans.",
+      "doc": "https://docs.followupboss.com/reference/actionplans-get.md"
+    },
+    {
+      "key": "GET /actionPlansPeople",
+      "method": "get",
+      "path": "/actionPlansPeople",
+      "title": "/actionPlansPeople",
+      "slug": "actionplanspeople-get",
+      "description": "List Action Plans applied to a particular person or list people on a particular Action Plan.",
+      "doc": "https://docs.followupboss.com/reference/actionplanspeople-get.md"
+    },
+    {
+      "key": "POST /actionPlansPeople",
+      "method": "post",
+      "path": "/actionPlansPeople",
+      "title": "/actionPlansPeople",
+      "slug": "actionplanspeople-post",
+      "description": "Apply an Action Plan to a person.",
+      "doc": "https://docs.followupboss.com/reference/actionplanspeople-post.md"
+    },
+    {
+      "key": "PUT /actionPlansPeople/{id}",
+      "method": "put",
+      "path": "/actionPlansPeople/{id}",
+      "title": "/actionPlansPeople/:id",
+      "slug": "actionplanspeople-id-put",
+      "description": "Update the status of an Action Plan to Person relationship.",
+      "doc": "https://docs.followupboss.com/reference/actionplanspeople-id-put.md"
+    },
+    {
+      "key": "GET /appointmentOutcomes",
+      "method": "get",
+      "path": "/appointmentOutcomes",
+      "title": "/appointmentOutcomes",
+      "slug": "appointmentoutcomes-get",
+      "description": "List appointment outcomes.",
+      "doc": "https://docs.followupboss.com/reference/appointmentoutcomes-get.md"
+    },
+    {
+      "key": "POST /appointmentOutcomes",
+      "method": "post",
+      "path": "/appointmentOutcomes",
+      "title": "/appointmentOutcomes",
+      "slug": "appointmentoutcomes-post",
+      "description": "Create an appointment outcome.",
+      "doc": "https://docs.followupboss.com/reference/appointmentoutcomes-post.md"
+    },
+    {
+      "key": "DELETE /appointmentOutcomes/{id}",
+      "method": "delete",
+      "path": "/appointmentOutcomes/{id}",
+      "title": "/appointmentOutcomes/:id",
+      "slug": "appointmentoutcomes-id-delete",
+      "description": "Delete an appointment outcome.",
+      "doc": "https://docs.followupboss.com/reference/appointmentoutcomes-id-delete.md"
+    },
+    {
+      "key": "GET /appointmentOutcomes/{id}",
+      "method": "get",
+      "path": "/appointmentOutcomes/{id}",
+      "title": "/appointmentOutcomes/:id",
+      "slug": "appointmentoutcomes-id-get",
+      "description": "Retrieve an appointment outcome by ID.",
+      "doc": "https://docs.followupboss.com/reference/appointmentoutcomes-id-get.md"
+    },
+    {
+      "key": "PUT /appointmentOutcomes/{id}",
+      "method": "put",
+      "path": "/appointmentOutcomes/{id}",
+      "title": "/appointmentOutcomes/:id",
+      "slug": "appointmentoutcomes-id-put",
+      "description": "Update an appointment outcome.",
+      "doc": "https://docs.followupboss.com/reference/appointmentoutcomes-id-put.md"
+    },
+    {
+      "key": "GET /appointments",
+      "method": "get",
+      "path": "/appointments",
+      "title": "/appointments",
+      "slug": "appointments-get",
+      "description": "Search for appointments.",
+      "doc": "https://docs.followupboss.com/reference/appointments-get.md"
+    },
+    {
+      "key": "POST /appointments",
+      "method": "post",
+      "path": "/appointments",
+      "title": "/appointments",
+      "slug": "appointments-post",
+      "description": "Create an appointment.",
+      "doc": "https://docs.followupboss.com/reference/appointments-post.md"
+    },
+    {
+      "key": "DELETE /appointments/{id}",
+      "method": "delete",
+      "path": "/appointments/{id}",
+      "title": "/appointments/:id",
+      "slug": "appointments-id-delete",
+      "description": "Delete an appointment.",
+      "doc": "https://docs.followupboss.com/reference/appointments-id-delete.md"
+    },
+    {
+      "key": "GET /appointments/{id}",
+      "method": "get",
+      "path": "/appointments/{id}",
+      "title": "/appointments/:id",
+      "slug": "appointments-id-get",
+      "description": "Retrieve an appointment by id.",
+      "doc": "https://docs.followupboss.com/reference/appointments-id-get.md"
+    },
+    {
+      "key": "PUT /appointments/{id}",
+      "method": "put",
+      "path": "/appointments/{id}",
+      "title": "/appointments/:id",
+      "slug": "appointments-id-put",
+      "description": "Update an appointment.",
+      "doc": "https://docs.followupboss.com/reference/appointments-id-put.md"
+    },
+    {
+      "key": "GET /appointmentTypes",
+      "method": "get",
+      "path": "/appointmentTypes",
+      "title": "/appointmentTypes",
+      "slug": "appointmenttypes-get",
+      "description": "List appointment types.",
+      "doc": "https://docs.followupboss.com/reference/appointmenttypes-get.md"
+    },
+    {
+      "key": "POST /appointmentTypes",
+      "method": "post",
+      "path": "/appointmentTypes",
+      "title": "/appointmentTypes",
+      "slug": "appointmenttypes-post",
+      "description": "Create an appointment type.",
+      "doc": "https://docs.followupboss.com/reference/appointmenttypes-post.md"
+    },
+    {
+      "key": "DELETE /appointmentTypes/{id}",
+      "method": "delete",
+      "path": "/appointmentTypes/{id}",
+      "title": "/appointmentTypes/:id",
+      "slug": "appointmenttypes-id-delete",
+      "description": "Delete an appointment type.",
+      "doc": "https://docs.followupboss.com/reference/appointmenttypes-id-delete.md"
+    },
+    {
+      "key": "GET /appointmentTypes/{id}",
+      "method": "get",
+      "path": "/appointmentTypes/{id}",
+      "title": "/appointmentTypes/:id",
+      "slug": "appointmenttypes-id-get",
+      "description": "Retrieve an appointment type by ID",
+      "doc": "https://docs.followupboss.com/reference/appointmenttypes-id-get.md"
+    },
+    {
+      "key": "PUT /appointmentTypes/{id}",
+      "method": "put",
+      "path": "/appointmentTypes/{id}",
+      "title": "/appointmentTypes/:id",
+      "slug": "appointmenttypes-id-put",
+      "description": "Update an appointment type.",
+      "doc": "https://docs.followupboss.com/reference/appointmenttypes-id-put.md"
+    },
+    {
+      "key": "GET /automations",
+      "method": "get",
+      "path": "/automations",
+      "title": "/automations",
+      "slug": "automations",
+      "description": "Get a list of Automations",
+      "doc": "https://docs.followupboss.com/reference/automations.md"
+    },
+    {
+      "key": "GET /automations/{id}",
+      "method": "get",
+      "path": "/automations/{id}",
+      "title": "/automations/:id",
+      "slug": "automationsid",
+      "description": "Retrieve an Automation by ID.",
+      "doc": "https://docs.followupboss.com/reference/automationsid.md"
+    },
+    {
+      "key": "GET /automationsPeople",
+      "method": "get",
+      "path": "/automationsPeople",
+      "title": "/automationsPeople",
+      "slug": "automationspeople",
+      "description": "Get a list of pairings of Automations and the People on which they have or will be run.",
+      "doc": "https://docs.followupboss.com/reference/automationspeople.md"
+    },
+    {
+      "key": "POST /automationsPeople",
+      "method": "post",
+      "path": "/automationsPeople",
+      "title": "/automationsPeople",
+      "slug": "automationspeople-1",
+      "description": "Manually trigger an Automation for a specified Person.",
+      "doc": "https://docs.followupboss.com/reference/automationspeople-1.md"
+    },
+    {
+      "key": "GET /automationsPeople/{id}",
+      "method": "get",
+      "path": "/automationsPeople/{id}",
+      "title": "/automationsPeople/:id",
+      "slug": "automationspeopleid-1",
+      "description": "Retrieve an Automation-Person pairing.",
+      "doc": "https://docs.followupboss.com/reference/automationspeopleid-1.md"
+    },
+    {
+      "key": "PUT /automationsPeople/{id}",
+      "method": "put",
+      "path": "/automationsPeople/{id}",
+      "title": "/automationsPeople/:id",
+      "slug": "automationspeopleid",
+      "description": "Pause or unpause an Automation for a Person.",
+      "doc": "https://docs.followupboss.com/reference/automationspeopleid.md"
+    },
+    {
+      "key": "GET /calls",
+      "method": "get",
+      "path": "/calls",
+      "title": "/calls",
+      "slug": "calls-get",
+      "description": "Search for calls.",
+      "doc": "https://docs.followupboss.com/reference/calls-get.md"
+    },
+    {
+      "key": "POST /calls",
+      "method": "post",
+      "path": "/calls",
+      "title": "/calls",
+      "slug": "calls-post",
+      "description": "Add a call.",
+      "doc": "https://docs.followupboss.com/reference/calls-post.md"
+    },
+    {
+      "key": "GET /calls/{id}",
+      "method": "get",
+      "path": "/calls/{id}",
+      "title": "/calls/:id",
+      "slug": "calls-id-get",
+      "description": "Retrieve a call by id.",
+      "doc": "https://docs.followupboss.com/reference/calls-id-get.md"
+    },
+    {
+      "key": "PUT /calls/{id}",
+      "method": "put",
+      "path": "/calls/{id}",
+      "title": "/calls/:id",
+      "slug": "calls-id-put",
+      "description": "Update a call.",
+      "doc": "https://docs.followupboss.com/reference/calls-id-put.md"
+    },
+    {
+      "key": "GET /customFields",
+      "method": "get",
+      "path": "/customFields",
+      "title": "/customFields",
+      "slug": "customfields-get",
+      "description": "List all custom fields.",
+      "doc": "https://docs.followupboss.com/reference/customfields-get.md"
+    },
+    {
+      "key": "POST /customFields",
+      "method": "post",
+      "path": "/customFields",
+      "title": "/customFields",
+      "slug": "customfields-post",
+      "description": "Create a custom field.",
+      "doc": "https://docs.followupboss.com/reference/customfields-post.md"
+    },
+    {
+      "key": "DELETE /customFields/{id}",
+      "method": "delete",
+      "path": "/customFields/{id}",
+      "title": "/customFields/:id",
+      "slug": "customfields-id-delete",
+      "description": "Delete a custom field.",
+      "doc": "https://docs.followupboss.com/reference/customfields-id-delete.md"
+    },
+    {
+      "key": "GET /customFields/{id}",
+      "method": "get",
+      "path": "/customFields/{id}",
+      "title": "/customFields/:id",
+      "slug": "customfields-id-get",
+      "description": "Get a custom field by id.",
+      "doc": "https://docs.followupboss.com/reference/customfields-id-get.md"
+    },
+    {
+      "key": "PUT /customFields/{id}",
+      "method": "put",
+      "path": "/customFields/{id}",
+      "title": "/customFields/:id",
+      "slug": "customfields-id-put",
+      "description": "Update a custom field.",
+      "doc": "https://docs.followupboss.com/reference/customfields-id-put.md"
+    },
+    {
+      "key": "POST /dealAttachments",
+      "method": "post",
+      "path": "/dealAttachments",
+      "title": "/dealAttachments",
+      "slug": "dealattachments-post",
+      "description": "Add an attachment to a deal.",
+      "doc": "https://docs.followupboss.com/reference/dealattachments-post.md"
+    },
+    {
+      "key": "DELETE /dealAttachments/{id}",
+      "method": "delete",
+      "path": "/dealAttachments/{id}",
+      "title": "/dealAttachments/:id",
+      "slug": "dealattachments-id-delete",
+      "description": "Delete a deal attachment.",
+      "doc": "https://docs.followupboss.com/reference/dealattachments-id-delete.md"
+    },
+    {
+      "key": "GET /dealAttachments/{id}",
+      "method": "get",
+      "path": "/dealAttachments/{id}",
+      "title": "/dealAttachments/:id",
+      "slug": "dealattachments-id-get",
+      "description": "Get a deal attachment by id.",
+      "doc": "https://docs.followupboss.com/reference/dealattachments-id-get.md"
+    },
+    {
+      "key": "PUT /dealAttachments/{id}",
+      "method": "put",
+      "path": "/dealAttachments/{id}",
+      "title": "/dealAttachments/:id",
+      "slug": "dealattachments-id-put",
+      "description": "Update a deal attachment.",
+      "doc": "https://docs.followupboss.com/reference/dealattachments-id-put.md"
+    },
+    {
+      "key": "GET /dealCustomFields",
+      "method": "get",
+      "path": "/dealCustomFields",
+      "title": "/dealCustomFields",
+      "slug": "dealcustomfields-get",
+      "description": "List all deals custom fields available in your account.",
+      "doc": "https://docs.followupboss.com/reference/dealcustomfields-get.md"
+    },
+    {
+      "key": "POST /dealCustomFields",
+      "method": "post",
+      "path": "/dealCustomFields",
+      "title": "/dealCustomFields",
+      "slug": "dealcustomfields-post",
+      "description": "Create a deals custom field.",
+      "doc": "https://docs.followupboss.com/reference/dealcustomfields-post.md"
+    },
+    {
+      "key": "DELETE /dealCustomFields/{id}",
+      "method": "delete",
+      "path": "/dealCustomFields/{id}",
+      "title": "/dealCustomFields/:id",
+      "slug": "dealcustomfields-id-delete",
+      "description": "Delete a deals custom field.",
+      "doc": "https://docs.followupboss.com/reference/dealcustomfields-id-delete.md"
+    },
+    {
+      "key": "GET /dealCustomFields/{id}",
+      "method": "get",
+      "path": "/dealCustomFields/{id}",
+      "title": "/dealCustomFields/:id",
+      "slug": "dealcustomfields-id-get",
+      "description": "Get a deals custom field by ID.",
+      "doc": "https://docs.followupboss.com/reference/dealcustomfields-id-get.md"
+    },
+    {
+      "key": "PUT /dealCustomFields/{id}",
+      "method": "put",
+      "path": "/dealCustomFields/{id}",
+      "title": "/dealCustomFields/:id",
+      "slug": "dealcustomfields-id-put",
+      "description": "Update a deals custom field.",
+      "doc": "https://docs.followupboss.com/reference/dealcustomfields-id-put.md"
+    },
+    {
+      "key": "GET /deals",
+      "method": "get",
+      "path": "/deals",
+      "title": "/deals",
+      "slug": "deals-get",
+      "description": "Search for deals.",
+      "doc": "https://docs.followupboss.com/reference/deals-get.md"
+    },
+    {
+      "key": "POST /deals",
+      "method": "post",
+      "path": "/deals",
+      "title": "/deals",
+      "slug": "deals-post",
+      "description": "Add a deal.",
+      "doc": "https://docs.followupboss.com/reference/deals-post.md"
+    },
+    {
+      "key": "DELETE /deals/{id}",
+      "method": "delete",
+      "path": "/deals/{id}",
+      "title": "/deals/:id",
+      "slug": "deals-id-delete",
+      "description": "Delete a deal.",
+      "doc": "https://docs.followupboss.com/reference/deals-id-delete.md"
+    },
+    {
+      "key": "GET /deals/{id}",
+      "method": "get",
+      "path": "/deals/{id}",
+      "title": "/deals/:id",
+      "slug": "deals-id-get",
+      "description": "Retrieve a deal by id.",
+      "doc": "https://docs.followupboss.com/reference/deals-id-get.md"
+    },
+    {
+      "key": "PUT /deals/{id}",
+      "method": "put",
+      "path": "/deals/{id}",
+      "title": "/deals/:id",
+      "slug": "deals-id-put",
+      "description": "Update a deal.",
+      "doc": "https://docs.followupboss.com/reference/deals-id-put.md"
+    },
+    {
+      "key": "GET /emCampaigns",
+      "method": "get",
+      "path": "/emCampaigns",
+      "title": "/emCampaigns",
+      "slug": "emcampaigns-get",
+      "description": "List email marketing campaigns.",
+      "doc": "https://docs.followupboss.com/reference/emcampaigns-get.md"
+    },
+    {
+      "key": "POST /emCampaigns",
+      "method": "post",
+      "path": "/emCampaigns",
+      "title": "/emCampaigns",
+      "slug": "emcampaigns-post",
+      "description": "Create an email marketing campaign.",
+      "doc": "https://docs.followupboss.com/reference/emcampaigns-post.md"
+    },
+    {
+      "key": "PUT /emCampaigns/{id}",
+      "method": "put",
+      "path": "/emCampaigns/{id}",
+      "title": "/emCampaigns/:id",
+      "slug": "emcampaigns-id-put",
+      "description": "Update an email marketing campaign.",
+      "doc": "https://docs.followupboss.com/reference/emcampaigns-id-put.md"
+    },
+    {
+      "key": "GET /emEvents",
+      "method": "get",
+      "path": "/emEvents",
+      "title": "/emEvents",
+      "slug": "emevents-get",
+      "description": "List email marketing events.",
+      "doc": "https://docs.followupboss.com/reference/emevents-get.md"
+    },
+    {
+      "key": "POST /emEvents",
+      "method": "post",
+      "path": "/emEvents",
+      "title": "/emEvents",
+      "slug": "emevents-post",
+      "description": "Notify Follow Up Boss about marketing emails sent, opens, clicks, bounces, unsubscribes and spam reports.",
+      "doc": "https://docs.followupboss.com/reference/emevents-post.md"
+    },
+    {
+      "key": "GET /events",
+      "method": "get",
+      "path": "/events",
+      "title": "/events",
+      "slug": "events-get",
+      "description": "Search for events.",
+      "doc": "https://docs.followupboss.com/reference/events-get.md"
+    },
+    {
+      "key": "POST /events",
+      "method": "post",
+      "path": "/events",
+      "title": "/events",
+      "slug": "events-post",
+      "description": "Send in a lead or an event related to a lead.",
+      "doc": "https://docs.followupboss.com/reference/events-post.md"
+    },
+    {
+      "key": "GET /events/{id}",
+      "method": "get",
+      "path": "/events/{id}",
+      "title": "/events/:id",
+      "slug": "events-id-get",
+      "description": "Retrieve a single event by id.",
+      "doc": "https://docs.followupboss.com/reference/events-id-get.md"
+    },
+    {
+      "key": "GET /groups",
+      "method": "get",
+      "path": "/groups",
+      "title": "/groups",
+      "slug": "groups-get",
+      "description": "List groups.",
+      "doc": "https://docs.followupboss.com/reference/groups-get.md"
+    },
+    {
+      "key": "POST /groups",
+      "method": "post",
+      "path": "/groups",
+      "title": "/groups",
+      "slug": "groups-post",
+      "description": "Create a new group.",
+      "doc": "https://docs.followupboss.com/reference/groups-post.md"
+    },
+    {
+      "key": "DELETE /groups/{id}",
+      "method": "delete",
+      "path": "/groups/{id}",
+      "title": "/groups/:id",
+      "slug": "groups-id-delete",
+      "description": "Delete a group.",
+      "doc": "https://docs.followupboss.com/reference/groups-id-delete.md"
+    },
+    {
+      "key": "GET /groups/{id}",
+      "method": "get",
+      "path": "/groups/{id}",
+      "title": "/groups/:id",
+      "slug": "groups-id-get",
+      "description": "Retrieve a group by id.",
+      "doc": "https://docs.followupboss.com/reference/groups-id-get.md"
+    },
+    {
+      "key": "PUT /groups/{id}",
+      "method": "put",
+      "path": "/groups/{id}",
+      "title": "/groups/:id",
+      "slug": "groups-id-put",
+      "description": "Update a group.",
+      "doc": "https://docs.followupboss.com/reference/groups-id-put.md"
+    },
+    {
+      "key": "GET /groups/roundRobin",
+      "method": "get",
+      "path": "/groups/roundRobin",
+      "title": "/groups/roundRobin",
+      "slug": "groups-roundrobin-get",
+      "description": "Lists groups and includes round-robin data.",
+      "doc": "https://docs.followupboss.com/reference/groups-roundrobin-get.md"
+    },
+    {
+      "key": "GET /identity",
+      "method": "get",
+      "path": "/identity",
+      "title": "/identity",
+      "slug": "identity",
+      "description": "Get identity and authentication information.",
+      "doc": "https://docs.followupboss.com/reference/identity.md"
+    },
+    {
+      "key": "DELETE /inboxApps/{inboxAppId}",
+      "method": "delete",
+      "path": "/inboxApps/{inboxAppId}",
+      "title": "Deactivate Inbox App",
+      "slug": "inbox-apps-deactivate",
+      "description": "Deactivates an installation of your Inbox App. Useful when a customer unsubscribes from your service, or requests that you turn off Inbox App functionality for them.",
+      "doc": "https://docs.followupboss.com/reference/inbox-apps-deactivate.md"
+    },
+    {
+      "key": "PUT /inboxApps/{inboxAppId}/conversations/{extConversationId}",
+      "method": "put",
+      "path": "/inboxApps/{inboxAppId}/conversations/{extConversationId}",
+      "title": "Update Conversation",
+      "slug": "inbox-apps-update-conversation",
+      "description": "Updates an Inbox App conversation.",
+      "doc": "https://docs.followupboss.com/reference/inbox-apps-update-conversation.md"
+    },
+    {
+      "key": "GET /inboxApps/{inboxAppId}/conversations/{extConversationId}/participants",
+      "method": "get",
+      "path": "/inboxApps/{inboxAppId}/conversations/{extConversationId}/participants",
+      "title": "Get Participants",
+      "slug": "inbox-apps-get-participants",
+      "description": "Retrieves participants in an Inbox App conversation.",
+      "doc": "https://docs.followupboss.com/reference/inbox-apps-get-participants.md"
+    },
+    {
+      "key": "POST /inboxApps/{inboxAppId}/conversations/{extConversationId}/participants",
+      "method": "post",
+      "path": "/inboxApps/{inboxAppId}/conversations/{extConversationId}/participants",
+      "title": "Add Participant",
+      "slug": "inbox-apps-create-participant",
+      "description": "Adds a participant to an Inbox App conversation.",
+      "doc": "https://docs.followupboss.com/reference/inbox-apps-create-participant.md"
+    },
+    {
+      "key": "DELETE /inboxApps/{inboxAppId}/conversations/{extConversationId}/participants/{participantId}",
+      "method": "delete",
+      "path": "/inboxApps/{inboxAppId}/conversations/{extConversationId}/participants/{participantId}",
+      "title": "Remove Participant",
+      "slug": "inbox-apps-delete-participant",
+      "description": "Deletes an Inbox App conversation participant.",
+      "doc": "https://docs.followupboss.com/reference/inbox-apps-delete-participant.md"
+    },
+    {
+      "key": "POST /inboxApps/{inboxAppId}/message",
+      "method": "post",
+      "path": "/inboxApps/{inboxAppId}/message",
+      "title": "Add Message",
+      "slug": "inbox-apps-add-message",
+      "description": "Adds a message to an existing or new Inbox App conversation.",
+      "doc": "https://docs.followupboss.com/reference/inbox-apps-add-message.md"
+    },
+    {
+      "key": "PUT /inboxApps/{inboxAppId}/message",
+      "method": "put",
+      "path": "/inboxApps/{inboxAppId}/message",
+      "title": "Update Message",
+      "slug": "inbox-apps-update-message",
+      "description": "Update an Inbox App Message.",
+      "doc": "https://docs.followupboss.com/reference/inbox-apps-update-message.md"
+    },
+    {
+      "key": "POST /inboxApps/{inboxAppId}/note",
+      "method": "post",
+      "path": "/inboxApps/{inboxAppId}/note",
+      "title": "Add Note",
+      "slug": "inbox-apps-add-note",
+      "description": "Adds a note to an Inbox App conversation.",
+      "doc": "https://docs.followupboss.com/reference/inbox-apps-add-note.md"
+    },
+    {
+      "key": "POST /inboxApps/{inboxAppId}/systemMessage",
+      "method": "post",
+      "path": "/inboxApps/{inboxAppId}/systemMessage",
+      "title": "Add System Confirmation Message",
+      "slug": "inbox-apps-add-system-confirmation-message",
+      "description": "Adds a system confirmation message to an existing or new Inbox App conversation.",
+      "doc": "https://docs.followupboss.com/reference/inbox-apps-add-system-confirmation-message.md"
+    },
+    {
+      "key": "POST /inboxApps/install",
+      "method": "post",
+      "path": "/inboxApps/install",
+      "title": "Install Inbox App",
+      "slug": "inbox-apps-install",
+      "description": "Installs your Inbox App for an account.",
+      "doc": "https://docs.followupboss.com/reference/inbox-apps-install.md"
+    },
+    {
+      "key": "GET /inboxApps/installedApps/{publishedInboxAppId}",
+      "method": "get",
+      "path": "/inboxApps/installedApps/{publishedInboxAppId}",
+      "title": "View Installed Inbox Apps",
+      "slug": "view-inbox-app-installations",
+      "description": "Lists Inbox App installation(s) and ID(s) for your Published Inbox App on the current FUB account.",
+      "doc": "https://docs.followupboss.com/reference/view-inbox-app-installations.md"
+    },
+    {
+      "key": "GET /me",
+      "method": "get",
+      "path": "/me",
+      "title": "/me",
+      "slug": "me",
+      "description": "Retrieve information about the currently authenticated user.",
+      "doc": "https://docs.followupboss.com/reference/me.md"
+    },
+    {
+      "key": "POST /notes",
+      "method": "post",
+      "path": "/notes",
+      "title": "/notes",
+      "slug": "notes-post",
+      "description": "Add a note.",
+      "doc": "https://docs.followupboss.com/reference/notes-post.md"
+    },
+    {
+      "key": "DELETE /notes/{id}",
+      "method": "delete",
+      "path": "/notes/{id}",
+      "title": "/notes/:id",
+      "slug": "notes-id-delete",
+      "description": "Delete a note.",
+      "doc": "https://docs.followupboss.com/reference/notes-id-delete.md"
+    },
+    {
+      "key": "GET /notes/{id}",
+      "method": "get",
+      "path": "/notes/{id}",
+      "title": "/notes/:id",
+      "slug": "notes-id-get",
+      "description": "Retrieve a note by id.",
+      "doc": "https://docs.followupboss.com/reference/notes-id-get.md"
+    },
+    {
+      "key": "PUT /notes/{id}",
+      "method": "put",
+      "path": "/notes/{id}",
+      "title": "/notes/:id",
+      "slug": "notes-id-put",
+      "description": "Edit a note.",
+      "doc": "https://docs.followupboss.com/reference/notes-id-put.md"
+    },
+    {
+      "key": "GET /people",
+      "method": "get",
+      "path": "/people",
+      "title": "/people",
+      "slug": "people-get",
+      "description": "Search for people.",
+      "doc": "https://docs.followupboss.com/reference/people-get.md"
+    },
+    {
+      "key": "POST /people",
+      "method": "post",
+      "path": "/people",
+      "title": "/people",
+      "slug": "people-post",
+      "description": "Manually add a new person.",
+      "doc": "https://docs.followupboss.com/reference/people-post.md"
+    },
+    {
+      "key": "DELETE /people/{id}",
+      "method": "delete",
+      "path": "/people/{id}",
+      "title": "/people/:id",
+      "slug": "people-id-delete",
+      "description": "Delete a person by id.",
+      "doc": "https://docs.followupboss.com/reference/people-id-delete.md"
+    },
+    {
+      "key": "GET /people/{id}",
+      "method": "get",
+      "path": "/people/{id}",
+      "title": "/people/:id",
+      "slug": "people-id-get",
+      "description": "Retrieve a person by id.",
+      "doc": "https://docs.followupboss.com/reference/people-id-get.md"
+    },
+    {
+      "key": "PUT /people/{id}",
+      "method": "put",
+      "path": "/people/{id}",
+      "title": "/people/:id",
+      "slug": "people-id-put",
+      "description": "Update a person by id.",
+      "doc": "https://docs.followupboss.com/reference/people-id-put.md"
+    },
+    {
+      "key": "GET /people/checkDuplicate",
+      "method": "get",
+      "path": "/people/checkDuplicate",
+      "title": "/people/checkDuplicate",
+      "slug": "people-checkduplicate",
+      "description": "Check whether a person exists in Follow Up Boss.",
+      "doc": "https://docs.followupboss.com/reference/people-checkduplicate.md"
+    },
+    {
+      "key": "POST /people/claim",
+      "method": "post",
+      "path": "/people/claim",
+      "title": "/people/claim",
+      "slug": "people-claim",
+      "description": "Claim a lead.",
+      "doc": "https://docs.followupboss.com/reference/people-claim.md"
+    },
+    {
+      "key": "POST /people/ignoreUnclaimed",
+      "method": "post",
+      "path": "/people/ignoreUnclaimed",
+      "title": "/people/ignoreUnclaimed",
+      "slug": "people-ignoreunclaimed",
+      "description": "Ignore a lead.",
+      "doc": "https://docs.followupboss.com/reference/people-ignoreunclaimed.md"
+    },
+    {
+      "key": "GET /people/unclaimed",
+      "method": "get",
+      "path": "/people/unclaimed",
+      "title": "/people/unclaimed",
+      "slug": "peopleunclaimed",
+      "description": "Get unclaimed leads.",
+      "doc": "https://docs.followupboss.com/reference/peopleunclaimed.md"
+    },
+    {
+      "key": "GET /peopleRelationships",
+      "method": "get",
+      "path": "/peopleRelationships",
+      "title": "/peopleRelationships",
+      "slug": "peoplerelationships",
+      "description": "Get relationships between people in Follow Up Boss.",
+      "doc": "https://docs.followupboss.com/reference/peoplerelationships.md"
+    },
+    {
+      "key": "POST /peopleRelationships",
+      "method": "post",
+      "path": "/peopleRelationships",
+      "title": "/peopleRelationships",
+      "slug": "peoplerelationships-post",
+      "description": "Create a new relationship for a person.",
+      "doc": "https://docs.followupboss.com/reference/peoplerelationships-post.md"
+    },
+    {
+      "key": "DELETE /peopleRelationships/{id}",
+      "method": "delete",
+      "path": "/peopleRelationships/{id}",
+      "title": "/peopleRelationships/:id",
+      "slug": "peoplerelationships-id-delete",
+      "description": "Delete a relationship.",
+      "doc": "https://docs.followupboss.com/reference/peoplerelationships-id-delete.md"
+    },
+    {
+      "key": "GET /peopleRelationships/{id}",
+      "method": "get",
+      "path": "/peopleRelationships/{id}",
+      "title": "/peopleRelationships/:id",
+      "slug": "peoplerelationships-id-get",
+      "description": "Get a specific relationship.",
+      "doc": "https://docs.followupboss.com/reference/peoplerelationships-id-get.md"
+    },
+    {
+      "key": "PUT /peopleRelationships/{id}",
+      "method": "put",
+      "path": "/peopleRelationships/{id}",
+      "title": "/peopleRelationships/:id",
+      "slug": "peoplerelationships-id-put",
+      "description": "Update details of a specific relationship.",
+      "doc": "https://docs.followupboss.com/reference/peoplerelationships-id-put.md"
+    },
+    {
+      "key": "POST /personAttachments",
+      "method": "post",
+      "path": "/personAttachments",
+      "title": "/personAttachments",
+      "slug": "personattachments-post",
+      "description": "Attach a file to a person.",
+      "doc": "https://docs.followupboss.com/reference/personattachments-post.md"
+    },
+    {
+      "key": "DELETE /personAttachments/{id}",
+      "method": "delete",
+      "path": "/personAttachments/{id}",
+      "title": "/personAttachments/:id",
+      "slug": "personattachments-id-delete",
+      "description": "Delete an attachment by ID.",
+      "doc": "https://docs.followupboss.com/reference/personattachments-id-delete.md"
+    },
+    {
+      "key": "GET /personAttachments/{id}",
+      "method": "get",
+      "path": "/personAttachments/{id}",
+      "title": "/personAttachments/:id",
+      "slug": "personattachments-id-get",
+      "description": "Retrieve an attachment by ID.",
+      "doc": "https://docs.followupboss.com/reference/personattachments-id-get.md"
+    },
+    {
+      "key": "PUT /personAttachments/{id}",
+      "method": "put",
+      "path": "/personAttachments/{id}",
+      "title": "/personAttachments/:id",
+      "slug": "personattachments-id-put",
+      "description": "Update an attachment by ID.",
+      "doc": "https://docs.followupboss.com/reference/personattachments-id-put.md"
+    },
+    {
+      "key": "GET /pipelines",
+      "method": "get",
+      "path": "/pipelines",
+      "title": "/pipelines",
+      "slug": "pipelines-get",
+      "description": "Search for pipelines.",
+      "doc": "https://docs.followupboss.com/reference/pipelines-get.md"
+    },
+    {
+      "key": "POST /pipelines",
+      "method": "post",
+      "path": "/pipelines",
+      "title": "/pipelines",
+      "slug": "pipelines-post",
+      "description": "Add a pipeline.",
+      "doc": "https://docs.followupboss.com/reference/pipelines-post.md"
+    },
+    {
+      "key": "DELETE /pipelines/{id}",
+      "method": "delete",
+      "path": "/pipelines/{id}",
+      "title": "/pipelines/:id",
+      "slug": "pipelines-id-delete",
+      "description": "Delete a pipeline.",
+      "doc": "https://docs.followupboss.com/reference/pipelines-id-delete.md"
+    },
+    {
+      "key": "GET /pipelines/{id}",
+      "method": "get",
+      "path": "/pipelines/{id}",
+      "title": "/pipelines/:id",
+      "slug": "pipelines-id-get",
+      "description": "Retrieve a pipeline by id.",
+      "doc": "https://docs.followupboss.com/reference/pipelines-id-get.md"
+    },
+    {
+      "key": "PUT /pipelines/{id}",
+      "method": "put",
+      "path": "/pipelines/{id}",
+      "title": "/pipelines/:id",
+      "slug": "pipelines-id-put",
+      "description": "Update a pipeline.",
+      "doc": "https://docs.followupboss.com/reference/pipelines-id-put.md"
+    },
+    {
+      "key": "GET /ponds",
+      "method": "get",
+      "path": "/ponds",
+      "title": "/ponds",
+      "slug": "ponds-get",
+      "description": "Get a list of ponds.",
+      "doc": "https://docs.followupboss.com/reference/ponds-get.md"
+    },
+    {
+      "key": "POST /ponds",
+      "method": "post",
+      "path": "/ponds",
+      "title": "/ponds",
+      "slug": "ponds-post",
+      "description": "Create a pond.",
+      "doc": "https://docs.followupboss.com/reference/ponds-post.md"
+    },
+    {
+      "key": "DELETE /ponds/{id}",
+      "method": "delete",
+      "path": "/ponds/{id}",
+      "title": "/ponds/:id",
+      "slug": "ponds-id-delete",
+      "description": "Delete a pond by id.",
+      "doc": "https://docs.followupboss.com/reference/ponds-id-delete.md"
+    },
+    {
+      "key": "GET /ponds/{id}",
+      "method": "get",
+      "path": "/ponds/{id}",
+      "title": "/ponds/:id",
+      "slug": "ponds-id-get",
+      "description": "Get a pond by id.",
+      "doc": "https://docs.followupboss.com/reference/ponds-id-get.md"
+    },
+    {
+      "key": "PUT /ponds/{id}",
+      "method": "put",
+      "path": "/ponds/{id}",
+      "title": "/ponds/:id",
+      "slug": "ponds-id-put",
+      "description": "Update a pond by id.",
+      "doc": "https://docs.followupboss.com/reference/ponds-id-put.md"
+    },
+    {
+      "key": "GET /rateLimit/limits",
+      "method": "get",
+      "path": "/rateLimit/limits",
+      "title": "/rateLimit/limits",
+      "slug": "ratelimit-limits-get",
+      "description": "Currently-configured rate limits for the calling partner system. Cheaper than /v1/rateLimit/usage (no Redis fan-out).",
+      "doc": "https://docs.followupboss.com/reference/ratelimit-limits-get.md"
+    },
+    {
+      "key": "GET /rateLimit/usage",
+      "method": "get",
+      "path": "/rateLimit/usage",
+      "title": "/rateLimit/usage",
+      "slug": "ratelimit-usage-get",
+      "description": "24-hour request volume, rate-limit hits, and currently-configured limits for the calling partner system.",
+      "doc": "https://docs.followupboss.com/reference/ratelimit-usage-get.md"
+    },
+    {
+      "key": "GET /reactions/{id}",
+      "method": "get",
+      "path": "/reactions/{id}",
+      "title": "/reactions/:id",
+      "slug": "reactionsnoteid",
+      "description": "Fetch a reaction",
+      "doc": "https://docs.followupboss.com/reference/reactionsnoteid.md"
+    },
+    {
+      "key": "DELETE /reactions/{refType}/{refId}",
+      "method": "delete",
+      "path": "/reactions/{refType}/{refId}",
+      "title": "/reactions/:refType/:refId",
+      "slug": "reactions-reftype-refid-delete",
+      "description": "Delete a reaction",
+      "doc": "https://docs.followupboss.com/reference/reactions-reftype-refid-delete.md"
+    },
+    {
+      "key": "POST /reactions/{refType}/{refId}",
+      "method": "post",
+      "path": "/reactions/{refType}/{refId}",
+      "title": "/reactions/:refType/:refId",
+      "slug": "reactions-reftype-refid-post",
+      "description": "Add a reaction to a corresponding reference data object, e.g. \"Note\" or \"ThreadedReply\"",
+      "doc": "https://docs.followupboss.com/reference/reactions-reftype-refid-post.md"
+    },
+    {
+      "key": "GET /smartLists",
+      "method": "get",
+      "path": "/smartLists",
+      "title": "/smartLists",
+      "slug": "smartlists-get",
+      "description": "Get a list of Smart Lists.",
+      "doc": "https://docs.followupboss.com/reference/smartlists-get.md"
+    },
+    {
+      "key": "GET /smartLists/{id}",
+      "method": "get",
+      "path": "/smartLists/{id}",
+      "title": "/smartLists/:id",
+      "slug": "smartlist-id-get",
+      "description": "Retrieve a Smart List by id.",
+      "doc": "https://docs.followupboss.com/reference/smartlist-id-get.md"
+    },
+    {
+      "key": "GET /stages",
+      "method": "get",
+      "path": "/stages",
+      "title": "/stages",
+      "slug": "stages-get",
+      "description": "Retrieve a list of stages.",
+      "doc": "https://docs.followupboss.com/reference/stages-get.md"
+    },
+    {
+      "key": "POST /stages",
+      "method": "post",
+      "path": "/stages",
+      "title": "/stages",
+      "slug": "stages-post",
+      "description": "Create a new stage.",
+      "doc": "https://docs.followupboss.com/reference/stages-post.md"
+    },
+    {
+      "key": "DELETE /stages/{id}",
+      "method": "delete",
+      "path": "/stages/{id}",
+      "title": "/stages/:id",
+      "slug": "stage-id-delete",
+      "description": "Delete a stage.",
+      "doc": "https://docs.followupboss.com/reference/stage-id-delete.md"
+    },
+    {
+      "key": "GET /stages/{id}",
+      "method": "get",
+      "path": "/stages/{id}",
+      "title": "/stages/:id",
+      "slug": "stages-id-get",
+      "description": "Get a stage by id.",
+      "doc": "https://docs.followupboss.com/reference/stages-id-get.md"
+    },
+    {
+      "key": "PUT /stages/{id}",
+      "method": "put",
+      "path": "/stages/{id}",
+      "title": "/stages/:id",
+      "slug": "stages-id-put",
+      "description": "Update a stage.",
+      "doc": "https://docs.followupboss.com/reference/stages-id-put.md"
+    },
+    {
+      "key": "GET /tasks",
+      "method": "get",
+      "path": "/tasks",
+      "title": "/tasks",
+      "slug": "tasks-get",
+      "description": "Get a list of tasks.",
+      "doc": "https://docs.followupboss.com/reference/tasks-get.md"
+    },
+    {
+      "key": "POST /tasks",
+      "method": "post",
+      "path": "/tasks",
+      "title": "/tasks",
+      "slug": "tasks-post",
+      "description": "Create a new task.",
+      "doc": "https://docs.followupboss.com/reference/tasks-post.md"
+    },
+    {
+      "key": "DELETE /tasks/{id}",
+      "method": "delete",
+      "path": "/tasks/{id}",
+      "title": "/tasks/:id",
+      "slug": "tasks-id-delete",
+      "description": "Delete a task.",
+      "doc": "https://docs.followupboss.com/reference/tasks-id-delete.md"
+    },
+    {
+      "key": "GET /tasks/{id}",
+      "method": "get",
+      "path": "/tasks/{id}",
+      "title": "/tasks/:id",
+      "slug": "tasks-id-get",
+      "description": "Get a task by id.",
+      "doc": "https://docs.followupboss.com/reference/tasks-id-get.md"
+    },
+    {
+      "key": "PUT /tasks/{id}",
+      "method": "put",
+      "path": "/tasks/{id}",
+      "title": "/tasks/:id",
+      "slug": "tasks-id-put",
+      "description": "Update a task.",
+      "doc": "https://docs.followupboss.com/reference/tasks-id-put.md"
+    },
+    {
+      "key": "GET /teamInboxes",
+      "method": "get",
+      "path": "/teamInboxes",
+      "title": "/teamInboxes",
+      "slug": "teaminboxes",
+      "description": "Get a list of Team Inboxes",
+      "doc": "https://docs.followupboss.com/reference/teaminboxes.md"
+    },
+    {
+      "key": "GET /teams",
+      "method": "get",
+      "path": "/teams",
+      "title": "/teams",
+      "slug": "teams-get",
+      "description": "Get a list of teams.",
+      "doc": "https://docs.followupboss.com/reference/teams-get.md"
+    },
+    {
+      "key": "POST /teams",
+      "method": "post",
+      "path": "/teams",
+      "title": "/teams",
+      "slug": "teams-post",
+      "description": "Create a new team.",
+      "doc": "https://docs.followupboss.com/reference/teams-post.md"
+    },
+    {
+      "key": "DELETE /teams/{id}",
+      "method": "delete",
+      "path": "/teams/{id}",
+      "title": "/teams/:id",
+      "slug": "teams-id-delete",
+      "description": "Delete a team by id.",
+      "doc": "https://docs.followupboss.com/reference/teams-id-delete.md"
+    },
+    {
+      "key": "GET /teams/{id}",
+      "method": "get",
+      "path": "/teams/{id}",
+      "title": "/teams/:id",
+      "slug": "teams-id-get",
+      "description": "Get a team by id.",
+      "doc": "https://docs.followupboss.com/reference/teams-id-get.md"
+    },
+    {
+      "key": "PUT /teams/{id}",
+      "method": "put",
+      "path": "/teams/{id}",
+      "title": "/teams/:id",
+      "slug": "teams-id-put",
+      "description": "Update a team by id.",
+      "doc": "https://docs.followupboss.com/reference/teams-id-put.md"
+    },
+    {
+      "key": "GET /templates",
+      "method": "get",
+      "path": "/templates",
+      "title": "/templates",
+      "slug": "templates-get",
+      "description": "Lists all email templates.",
+      "doc": "https://docs.followupboss.com/reference/templates-get.md"
+    },
+    {
+      "key": "POST /templates",
+      "method": "post",
+      "path": "/templates",
+      "title": "/templates",
+      "slug": "templates-post",
+      "description": "Create a new email template.",
+      "doc": "https://docs.followupboss.com/reference/templates-post.md"
+    },
+    {
+      "key": "DELETE /templates/{id}",
+      "method": "delete",
+      "path": "/templates/{id}",
+      "title": "/templates/:id",
+      "slug": "templates-id-delete",
+      "description": "Delete an email template.",
+      "doc": "https://docs.followupboss.com/reference/templates-id-delete.md"
+    },
+    {
+      "key": "GET /templates/{id}",
+      "method": "get",
+      "path": "/templates/{id}",
+      "title": "/templates/:id",
+      "slug": "templates-id-get",
+      "description": "Retrieve an email template by id, optionally merging fields.",
+      "doc": "https://docs.followupboss.com/reference/templates-id-get.md"
+    },
+    {
+      "key": "PUT /templates/{id}",
+      "method": "put",
+      "path": "/templates/{id}",
+      "title": "/templates/:id",
+      "slug": "templates-id-put",
+      "description": "Update an email template.",
+      "doc": "https://docs.followupboss.com/reference/templates-id-put.md"
+    },
+    {
+      "key": "POST /templates/merge",
+      "method": "post",
+      "path": "/templates/merge",
+      "title": "/templates/merge",
+      "slug": "templates-merge",
+      "description": "Merge an email template with multiple recipients.",
+      "doc": "https://docs.followupboss.com/reference/templates-merge.md"
+    },
+    {
+      "key": "GET /textMessages",
+      "method": "get",
+      "path": "/textMessages",
+      "title": "/textMessages",
+      "slug": "textmessages-get",
+      "description": "List text messages for a person or phone number.",
+      "doc": "https://docs.followupboss.com/reference/textmessages-get.md"
+    },
+    {
+      "key": "POST /textMessages",
+      "method": "post",
+      "path": "/textMessages",
+      "title": "/textMessages",
+      "slug": "textmessages-post",
+      "description": "Create a record of an externally sent text message.",
+      "doc": "https://docs.followupboss.com/reference/textmessages-post.md"
+    },
+    {
+      "key": "GET /textMessages/{id}",
+      "method": "get",
+      "path": "/textMessages/{id}",
+      "title": "/textMessages/:id",
+      "slug": "textmessages-id-get",
+      "description": "Retrieve a text message by id.",
+      "doc": "https://docs.followupboss.com/reference/textmessages-id-get.md"
+    },
+    {
+      "key": "GET /textMessageTemplates",
+      "method": "get",
+      "path": "/textMessageTemplates",
+      "title": "/textMessageTemplates",
+      "slug": "textmessagetemplates-get",
+      "description": "Lists all text message templates.",
+      "doc": "https://docs.followupboss.com/reference/textmessagetemplates-get.md"
+    },
+    {
+      "key": "POST /textMessageTemplates",
+      "method": "post",
+      "path": "/textMessageTemplates",
+      "title": "/textMessageTemplates",
+      "slug": "textmessagetemplates-post",
+      "description": "Create a text message template.",
+      "doc": "https://docs.followupboss.com/reference/textmessagetemplates-post.md"
+    },
+    {
+      "key": "DELETE /textMessageTemplates/{id}",
+      "method": "delete",
+      "path": "/textMessageTemplates/{id}",
+      "title": "/textMessageTemplates/:id",
+      "slug": "textmessagetemplates-id-delete",
+      "description": "",
+      "doc": "https://docs.followupboss.com/reference/textmessagetemplates-id-delete.md"
+    },
+    {
+      "key": "GET /textMessageTemplates/{id}",
+      "method": "get",
+      "path": "/textMessageTemplates/{id}",
+      "title": "/textMessageTemplates/:id",
+      "slug": "textmessagetemplates-id-get",
+      "description": "Retrieve a text message template by id.",
+      "doc": "https://docs.followupboss.com/reference/textmessagetemplates-id-get.md"
+    },
+    {
+      "key": "PUT /textMessageTemplates/{id}",
+      "method": "put",
+      "path": "/textMessageTemplates/{id}",
+      "title": "/textMessageTemplates/:id",
+      "slug": "textmessagetemplates-id-put",
+      "description": "Update a text message template.",
+      "doc": "https://docs.followupboss.com/reference/textmessagetemplates-id-put.md"
+    },
+    {
+      "key": "POST /textMessageTemplates/merge",
+      "method": "post",
+      "path": "/textMessageTemplates/merge",
+      "title": "/textMessageTemplates/merge",
+      "slug": "textmessagetemplates-merge",
+      "description": "Merge a text message template with multiple recipients.",
+      "doc": "https://docs.followupboss.com/reference/textmessagetemplates-merge.md"
+    },
+    {
+      "key": "GET /threadedReplies/{id}",
+      "method": "get",
+      "path": "/threadedReplies/{id}",
+      "title": "/threadedReplies/:id",
+      "slug": "threadedreplies-copy",
+      "description": "Fetches a threaded reply",
+      "doc": "https://docs.followupboss.com/reference/threadedreplies-copy.md"
+    },
+    {
+      "key": "GET /timeframes",
+      "method": "get",
+      "path": "/timeframes",
+      "title": "/timeframes",
+      "slug": "timeframes-get",
+      "description": "Get a list of timeframes.",
+      "doc": "https://docs.followupboss.com/reference/timeframes-get.md"
+    },
+    {
+      "key": "GET /users",
+      "method": "get",
+      "path": "/users",
+      "title": "/users",
+      "slug": "users-get",
+      "description": "Search for users.",
+      "doc": "https://docs.followupboss.com/reference/users-get.md"
+    },
+    {
+      "key": "DELETE /users/{id}",
+      "method": "delete",
+      "path": "/users/{id}",
+      "title": "/users/:id",
+      "slug": "users-id-delete",
+      "description": "Delete a user.",
+      "doc": "https://docs.followupboss.com/reference/users-id-delete.md"
+    },
+    {
+      "key": "GET /users/{id}",
+      "method": "get",
+      "path": "/users/{id}",
+      "title": "/users/:id",
+      "slug": "users-id-get",
+      "description": "Retrieve a user by id.",
+      "doc": "https://docs.followupboss.com/reference/users-id-get.md"
+    },
+    {
+      "key": "GET /webhookEvents/{id}",
+      "method": "get",
+      "path": "/webhookEvents/{id}",
+      "title": "/webhookEvents/:id",
+      "slug": "webhookevents-get",
+      "description": "Get a list of events for a given webhook.",
+      "doc": "https://docs.followupboss.com/reference/webhookevents-get.md"
+    },
+    {
+      "key": "GET /webhooks",
+      "method": "get",
+      "path": "/webhooks",
+      "title": "/webhooks",
+      "slug": "webhooks-get",
+      "description": "Get a list of webhooks.",
+      "doc": "https://docs.followupboss.com/reference/webhooks-get.md"
+    },
+    {
+      "key": "POST /webhooks",
+      "method": "post",
+      "path": "/webhooks",
+      "title": "/webhooks",
+      "slug": "webhooks-post",
+      "description": "Subscribe to a new webhook.",
+      "doc": "https://docs.followupboss.com/reference/webhooks-post.md"
+    },
+    {
+      "key": "DELETE /webhooks/{id}",
+      "method": "delete",
+      "path": "/webhooks/{id}",
+      "title": "/webhooks/:id",
+      "slug": "webhooks-id-delete",
+      "description": "Delete a webhook.",
+      "doc": "https://docs.followupboss.com/reference/webhooks-id-delete.md"
+    },
+    {
+      "key": "GET /webhooks/{id}",
+      "method": "get",
+      "path": "/webhooks/{id}",
+      "title": "/webhooks/:id",
+      "slug": "webhooks-id-get",
+      "description": "Get details of a specific webhook.",
+      "doc": "https://docs.followupboss.com/reference/webhooks-id-get.md"
+    },
+    {
+      "key": "PUT /webhooks/{id}",
+      "method": "put",
+      "path": "/webhooks/{id}",
+      "title": "/webhooks/:id",
+      "slug": "webhooks-id-put",
+      "description": "Update a webhook.",
+      "doc": "https://docs.followupboss.com/reference/webhooks-id-put.md"
+    }
+  ]
+}

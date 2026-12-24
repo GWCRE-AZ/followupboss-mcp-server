@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.neuhausre/followupboss",
+  "title": "Follow Up Boss",
+  "description": "Follow Up Boss CRM MCP with 174 generated, policy-annotated tools.",
+  "version": "1.6.1",
+  "websiteUrl": "https://neuhausre.com/fub-mcp/",
+  "repository": {
+    "url": "https://github.com/mindwear-capitian/followupboss-mcp-server",
+    "source": "github"
+  }
+}

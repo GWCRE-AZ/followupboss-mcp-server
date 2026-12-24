@@ -1,14 +1,15 @@
 # Follow Up Boss MCP Server — Built for Realtors
 
-> Talk to your Follow Up Boss CRM in plain English from Claude AI (or any MCP-compatible tool). 160 tools covering 100% of the official API, plus `about`/`help` meta tools. Built by a working real estate broker, not a dev shop.
+> Talk to your Follow Up Boss CRM in plain English from Claude AI (or any MCP-compatible tool). The implementation currently registers 174 unique tools and generates its 156-operation official API coverage matrix from code. Built by a working real estate broker, not a dev shop.
 
 **Built by [Ed Neuhaus](https://neuhausre.com) — broker / owner at [Neuhaus Realty Group](https://neuhausre.com) in Austin, Texas.** Licensed real estate broker since 2009, 19+ years in the business. I built this because I wanted to talk to my own FUB account in plain English. It's free for self-host use under the [Elastic License 2.0](LICENSE).
 
 ### Other things I'm working on
 
+- **[EdNeuhaus.com](https://edneuhaus.com)** — My builder profile, more on how this one's built: [edneuhaus.com/projects/fub-mcp/](https://edneuhaus.com/projects/fub-mcp/)
 - **[NeuhausRE.com](https://neuhausre.com)** — My brokerage's site, AI-powered home search
 - **[StaySTRA.com](https://staystra.com)** — Short-term rental investment analyzer
-- **[mls.neuhausre.com](https://mls.neuhausre.com)** — MLS MCP server (live MLS data via Claude Desktop)
+- **[Austin MLS MCP](https://github.com/mindwear-capitian/austin-mls-mcp)** — hosted MLS MCP server (live MLS data via Claude, ChatGPT, Perplexity, and more)
 - **[Kendall Creek Properties](https://kendallcreekproperties.com)** — Sister brokerage
 
 ### Want to thank me?
@@ -133,7 +134,7 @@ You should see:
 
 ```
   PASS  Server starts and MCP handshake succeeds
-  PASS  Lists 134 tools
+  PASS  Lists 137 tools
   PASS  Read-only API call works (account: ok)
 
 3 passed, 0 failed
@@ -739,6 +740,10 @@ This server is free and open source. You just need a Follow Up Boss account with
 
 Yes, Claude can create, update, and delete records in your FUB account. Claude will typically confirm before making changes, especially for deletions. If you want read-only access, you can create a restricted API key in FUB.
 
+**Where are the call recording URLs?**
+
+Nowhere, and it is not this server hiding them. Follow Up Boss masks `recordingUrl` at the API level for every integration -- the raw API returns `* Recording URL is hidden for privacy reasons *` no matter what headers or permissions you use, and FUB has confirmed directly that recording URLs will never be exposed through the API. Writing a `recordingUrl` is also a no-op (FUB masks it right back on read), so the call tools no longer accept it. If you need call audio, capture it on the dialer side; you can store your transcript on the call with `updateCall` (note field). Full story in [issue #2](https://github.com/mindwear-capitian/followupboss-mcp-server/issues/2).
+
 **What's MCP?**
 
 MCP (Model Context Protocol) is an open standard created by Anthropic that lets AI tools like Claude connect to external services. Think of it as a universal plug that lets Claude talk to your apps. [Learn more about MCP](https://modelcontextprotocol.io/).
@@ -759,7 +764,7 @@ Contributions are welcome! Here's how:
 6. Push: `git push origin my-feature`
 7. Open a Pull Request
 
-Please keep the code style consistent and make sure all 160 tools continue to work.
+Please keep the code style consistent and run `npm run test:offline` plus `npm run coverage`. See the generated [tool inventory](docs/tool-inventory.json) and [official API coverage matrix](docs/FUB-API-MCP-COVERAGE.md); do not maintain action counts by hand.
 
 ## License
 
