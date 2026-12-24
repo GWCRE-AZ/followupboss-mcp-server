@@ -3,8 +3,8 @@
 /*!
  * Follow Up Boss MCP Server
  *
- * A Model Context Protocol server providing 160 tools for the
- * Follow Up Boss CRM API. Self-host for free; ask before reselling.
+ * A Model Context Protocol server for the Follow Up Boss CRM API.
+ * Tool counts and official-operation coverage are generated from code.
  *
  * Copyright (c) 2026 Ed Neuhaus / Neuhaus Realty Group, LLC
  * https://neuhausre.com — Real estate broker, Austin TX (since 2007)
@@ -24,31 +24,50 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import axios from 'axios';
 import express from 'express';
-import { readFileSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync } from 'fs';
 import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'crypto';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import {
+  ADMIN_TOOL_NAMES,
+  SYSTEM_TOOL_NAMES,
+  applyToolPolicies,
+  getToolPolicy,
+  isHardDestructiveTool
+} from './lib/tool-policy.js';
+import {
+  customFieldSnapshot,
+  detectCustomFieldConflicts,
+  normalizeFieldDefinitions,
+  resolveCustomFieldNames,
+  validateCustomFieldValues
+} from './lib/custom-fields.js';
+import { requestWithRetry, runBounded } from './lib/rate-control.js';
+import { signInLimit } from './lib/sign-in-limit.js';
+import { REASSIGN_ON_DELETE, completeUpdate, fixToolSchema, markPartial, shapeArgs } from './lib/request-shape.js';
 
 // ---------------------------------------------------------------------------
 // Load .env file if present (for standalone testing)
 // ---------------------------------------------------------------------------
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const VERSION = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8')).version;
-try {
-  const envPath = resolve(__dirname, '.env');
-  const envContent = readFileSync(envPath, 'utf8');
-  for (const line of envContent.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eqIndex = trimmed.indexOf('=');
-    if (eqIndex === -1) continue;
-    const key = trimmed.slice(0, eqIndex).trim();
-    const value = trimmed.slice(eqIndex + 1).trim();
-    if (!process.env[key]) process.env[key] = value;
+export const VERSION = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8')).version;
+if (process.env.FUB_SKIP_ENV_FILE !== 'true') {
+  try {
+    const envPath = resolve(__dirname, '.env');
+    const envContent = readFileSync(envPath, 'utf8');
+    for (const line of envContent.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIndex = trimmed.indexOf('=');
+      if (eqIndex === -1) continue;
+      const key = trimmed.slice(0, eqIndex).trim();
+      const value = trimmed.slice(eqIndex + 1).trim();
+      if (!process.env[key]) process.env[key] = value;
+    }
+  } catch {
+    // No .env file -- that's fine, env vars come from MCP host config
   }
-} catch {
-  // No .env file -- that's fine, env vars come from MCP host config
 }
 
 // ---------------------------------------------------------------------------
@@ -75,12 +94,21 @@ if (/^(YOUR_KEY_HERE|your_api_key_here|placeholder|changeme)$/i.test(FUB_API_KEY
 // means SAFE (delete tools blocked) so that a hand-configured install can never
 // silently expose delete tools. Opt into Full Access with FUB_SAFE_MODE=false.
 export const FUB_SAFE_MODE = process.env.FUB_SAFE_MODE !== 'false';
-const FUB_BASE_URL = 'https://api.followupboss.com/v1';
+export const FUB_ALLOW_ADMIN_WRITES = process.env.FUB_ALLOW_ADMIN_WRITES === 'true';
+const FUB_BASE_URL = process.env.FUB_BASE_URL || 'https://api.followupboss.com/v1';
+if (FUB_BASE_URL !== 'https://api.followupboss.com/v1'
+    && process.env.NODE_ENV !== 'test'
+    && process.env.FUB_ALLOW_CUSTOM_BASE_URL !== 'true') {
+  console.error('ERROR: Refusing a non-official FUB_BASE_URL outside tests. Set FUB_ALLOW_CUSTOM_BASE_URL=true only for an intentional private proxy.');
+  process.exit(1);
+}
 const FUB_SYSTEM = process.env.FUB_SYSTEM || '';
 const FUB_SYSTEM_KEY = process.env.FUB_SYSTEM_KEY || '';
+export const FUB_SYSTEM_CONFIGURED = Boolean(FUB_SYSTEM && FUB_SYSTEM_KEY);
 
-const fubApi = axios.create({
+const fubHttp = axios.create({
   baseURL: FUB_BASE_URL,
+  timeout: 30_000,
   auth: { username: FUB_API_KEY, password: '' },
   headers: {
     'Content-Type': 'application/json',
@@ -90,13 +118,22 @@ const fubApi = axios.create({
   }
 });
 
+// Every call waits and tries again when FUB says "too many requests" or has a passing outage. A POST is repeated only
+// for "too many requests", which FUB answers before doing anything, so nothing is ever created twice.
+const fubApi = Object.fromEntries(['get', 'post', 'put', 'delete'].map(method => [
+  method,
+  (...methodArgs) => requestWithRetry(() => fubHttp[method](...methodArgs), { method, maxRetries: 3 })
+]));
+
 // MCP orchestration / internal params that must NEVER be forwarded to FUB API.
 // FUB returns 400 if any unknown field is in the body.
 const META_PARAM_KEYS = new Set([
   'wait_for_previous',
   '_meta',
   '__mcp',
-  '__progressToken'
+  '__progressToken',
+  'autoPaginate',
+  'maxRecords'
 ]);
 
 function stripMetaParams(args) {
@@ -115,7 +152,8 @@ function stripMetaParams(args) {
 // ---------------------------------------------------------------------------
 
 function translateCallArgs(args) {
-  const { direction, notes, occurredAt, ...rest } = args;
+  // recordingUrl dropped: FUB masks the field on read for every integration, so writing it is a no-op.
+  const { direction, notes, occurredAt, recordingUrl, ...rest } = args;
   const out = { ...rest };
   if (direction !== undefined && out.isIncoming === undefined) {
     const d = String(direction).toLowerCase();
@@ -126,6 +164,15 @@ function translateCallArgs(args) {
   }
   // occurredAt is not in FUB's create-call body; drop it.
   return out;
+}
+
+// FUB returns "* Recording URL is hidden for privacy reasons *" for ALL integrations —
+// they confirmed recording URLs will never be exposed via the API. Replace the mystery
+// string with one that answers the question so users stop asking (issue #2).
+const RECORDING_URL_NOTE = 'Not available: Follow Up Boss does not expose call recording URLs through its API to any integration (confirmed by FUB support). See README.';
+function redactRecordingUrl(call) {
+  if (call && call.recordingUrl) call.recordingUrl = RECORDING_URL_NOTE;
+  return call;
 }
 
 function translateDealArgs(args) {
@@ -152,6 +199,15 @@ function translateDealCustomFieldArgs(args) {
   if (options !== undefined && out.choices === undefined) {
     out.choices = options;
   }
+  return out;
+}
+
+function translatePersonCustomFieldDefinitionArgs(args) {
+  const { name, options, type, ...rest } = args;
+  const out = { ...rest };
+  if (name !== undefined && out.label === undefined) out.label = name;
+  if (options !== undefined && out.choices === undefined) out.choices = options;
+  if (type !== undefined) out.type = type;
   return out;
 }
 
@@ -198,8 +254,41 @@ function translateAppointmentArgs(args) {
   if (appointmentOutcomeId !== undefined && out.outcomeId === undefined) out.outcomeId = appointmentOutcomeId;
   if (personId !== undefined) {
     const list = Array.isArray(out.invitees) ? [...out.invitees] : [];
-    list.push({ type: 'person', id: personId });
+    list.push({ personId });
     out.invitees = list;
+  }
+  if (Array.isArray(out.invitees)) {
+    out.invitees = out.invitees.map(invitee => {
+      if (invitee?.personId !== undefined || invitee?.userId !== undefined) return invitee;
+      if (invitee?.type === 'person' && invitee?.id !== undefined) {
+        const { type, id, ...extra } = invitee;
+        return { personId: id, ...extra };
+      }
+      if (invitee?.type === 'user' && invitee?.id !== undefined) {
+        const { type, id, ...extra } = invitee;
+        return { userId: id, ...extra };
+      }
+      return invitee;
+    });
+  }
+  return out;
+}
+
+function translateTaskArgs(args, { creating = false } = {}) {
+  const { status, ...rest } = args;
+  const out = { ...rest };
+  if (status !== undefined && out.isCompleted === undefined) {
+    const normalized = String(status).trim().toLocaleLowerCase();
+    if (['complete', 'completed', 'done', 'closed'].includes(normalized)) out.isCompleted = true;
+    else if (['open', 'pending', 'incomplete', 'not completed'].includes(normalized)) out.isCompleted = false;
+    else throw new Error(`Unsupported legacy task status "${status}". Use isCompleted: true or false.`);
+  }
+  if (out.remindSecondsBefore !== undefined && !out.dueDateTime) {
+    throw new Error('remindSecondsBefore requires dueDateTime; date-only tasks cannot send reminder notifications.');
+  }
+  if (creating && out.personId === undefined) throw new Error('personId is required to create a FUB task.');
+  if (creating && out.assignedTo === undefined && out.assignedUserId === undefined) {
+    throw new Error('Create task requires assignedTo or assignedUserId.');
   }
   return out;
 }
@@ -209,42 +298,54 @@ function translateAppointmentArgs(args) {
 // ---------------------------------------------------------------------------
 
 async function fubApiWithRetry(method, ...methodArgs) {
-  const maxRetries = 3;
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    try {
-      return await fubApi[method](...methodArgs);
-    } catch (error) {
-      if (error.response?.status === 429 && attempt < maxRetries) {
-        const retryAfter = parseInt(error.response.headers['retry-after'] || '2', 10);
-        const wait = Math.min(retryAfter * 1000, 10000) * (attempt + 1);
-        await new Promise(r => setTimeout(r, wait));
-        continue;
-      }
-      throw error;
-    }
-  }
+  return fubApi[method](...methodArgs);
 }
 
 // ---------------------------------------------------------------------------
 // Error handling
 // ---------------------------------------------------------------------------
 
+// Results that are really failed FUB calls. The MCP layer marks these as errors, so a client never reads one as success.
+const failedCalls = new WeakSet();
+
+const FORBIDDEN_HINT = 'FUB returned 403 Forbidden. Common causes: (1) feature not enabled on your FUB plan, (2) your API key lacks scope for this resource, (3) action requires account owner permissions. Tools known to require elevated permissions: createTextMessage, listAutomations, createPersonAttachment, createDealAttachment, all webhook tools, and inbox app tools.';
+
 function handleApiError(error) {
+  const failure = describeApiError(error);
+  if (failure.status === 403) failure.hint = FORBIDDEN_HINT;
+  failedCalls.add(failure);
+  return failure;
+}
+
+function describeApiError(error) {
   if (error.response) {
+    const status = error.response.status;
+    let code = 'fub_api_error';
+    if (status === 400) code = 'validation_error';
+    else if (status === 401) code = 'authentication_error';
+    else if (status === 403) code = 'permission_denied';
+    else if (status === 404) code = 'not_found_or_feature_unavailable';
+    else if (status === 409 || status === 412) code = 'conflict';
+    else if (status === 429) code = 'rate_limited';
+    else if (status >= 500) code = 'transient_fub_error';
     return {
       error: error.response.data?.errorMessage || error.response.data?.error?.errorMessage || error.message,
-      status: error.response.status,
+      code,
+      status,
+      retry: error.retry,
+      retryAfter: error.response.headers?.['retry-after'],
       details: error.response.data
     };
   }
-  return { error: error.message };
+  const code = error.request || error.isAxiosError ? 'transport_error' : 'invalid_request';
+  return { error: error.message, code, retry: error.retry };
 }
 
 // ---------------------------------------------------------------------------
-// Tool Definitions (160 tools — 152 core + 5 convenience + 2 meta)
+// Tool definitions. Run `npm run coverage` to regenerate inventory and counts.
 // ---------------------------------------------------------------------------
 
-export const TOOL_DEFINITIONS = [
+const BASE_TOOL_DEFINITIONS = [
 
 // ==================== EVENTS ====================
 {
@@ -340,9 +441,10 @@ export const TOOL_DEFINITIONS = [
 },
 {
   "name": "createPerson",
-  "description": "Create a new person/contact in FUB",
+  "description": "Create a new person/contact in FUB. Custom fields are supported: include them as additional top-level keys prefixed with 'custom' (e.g. customClosingDate) — run listCustomFields to see this account's field names.",
   "inputSchema": {
     "type": "object",
+    "additionalProperties": true,
     "properties": {
       "deduplicate": { "type": "boolean", "description": "Check for duplicates before creating (query param)" },
       "createdAt": { "type": "string", "description": "ISO timestamp for creation date" },
@@ -376,16 +478,17 @@ export const TOOL_DEFINITIONS = [
     "type": "object",
     "properties": {
       "id": { "type": "number", "description": "Person ID" },
-      "fields": { "type": "string", "description": "Comma-separated list of fields to return" }
+      "fields": { "type": "string", "description": "Comma-separated list of fields to return. Include custom field names (e.g. customClosingDate) to guarantee custom fields appear in the response" }
     },
     "required": ["id"]
   }
 },
 {
   "name": "updatePerson",
-  "description": "Update an existing person in FUB",
+  "description": "Update an existing person in FUB. Custom fields are supported: include them as additional top-level keys prefixed with 'custom' (e.g. customClosingDate) — run listCustomFields to see this account's field names. Set a custom field to JSON null to clear it (the string 'null' would be stored literally).",
   "inputSchema": {
     "type": "object",
+    "additionalProperties": true,
     "properties": {
       "id": { "type": "number", "description": "Person ID to update" },
       "mergeTags": { "type": "boolean", "description": "Merge tags instead of replacing (query param)" },
@@ -451,6 +554,17 @@ export const TOOL_DEFINITIONS = [
     "type": "object",
     "properties": {
       "personId": { "type": "number", "description": "Person ID to claim" }
+    },
+    "required": ["personId"]
+  }
+},
+{
+  "name": "ignoreUnclaimed",
+  "description": "Ignore an unclaimed lead. This dismisses the lead for the current user and is blocked in Safe Mode.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "personId": { "type": "number", "description": "Person ID of the unclaimed lead to ignore" }
     },
     "required": ["personId"]
   }
@@ -613,11 +727,11 @@ export const TOOL_DEFINITIONS = [
     "type": "object",
     "properties": {
       "personId": { "type": "number", "description": "Person ID" },
+      "subject": { "type": "string", "description": "Optional note title or subject" },
       "body": { "type": "string", "description": "Note body/content" },
-      "userId": { "type": "number", "description": "User ID who created the note" },
-      "createdAt": { "type": "string", "description": "ISO timestamp" }
+      "isHtml": { "type": "boolean", "description": "Render HTML tags in the FUB interface" }
     },
-    "required": ["personId", "body"]
+    "required": ["personId"]
   }
 },
 {
@@ -665,7 +779,10 @@ export const TOOL_DEFINITIONS = [
       "limit": { "type": "number", "description": "Maximum number of results to return" },
       "next": { "type": "string", "description": "Cursor for next page of results" },
       "offset": { "type": "number", "description": "Offset for pagination" },
-      "personId": { "type": "number", "description": "Filter by person ID" }
+      "personId": { "type": "number", "description": "Filter by person ID" },
+      "phone": { "type": "string", "description": "Filter by phone number" },
+      "toNumber": { "type": "string", "description": "Filter by destination number" },
+      "fromNumber": { "type": "string", "description": "Filter by originating number" }
     },
     "required": []
   }
@@ -684,10 +801,9 @@ export const TOOL_DEFINITIONS = [
       "outcome": { "type": "string", "description": "Call outcome" },
       "userId": { "type": "number", "description": "User who made the call" },
       "toNumber": { "type": "string", "description": "Destination number" },
-      "fromNumber": { "type": "string", "description": "Originating number" },
-      "recordingUrl": { "type": "string", "description": "Recording URL" }
+      "fromNumber": { "type": "string", "description": "Originating number" }
     },
-    "required": ["personId"]
+    "required": ["personId", "phone", "isIncoming"]
   }
 },
 {
@@ -716,8 +832,7 @@ export const TOOL_DEFINITIONS = [
       "note": { "type": "string", "description": "Note" },
       "outcome": { "type": "string", "description": "Outcome" },
       "toNumber": { "type": "string" },
-      "fromNumber": { "type": "string" },
-      "recordingUrl": { "type": "string" }
+      "fromNumber": { "type": "string" }
     },
     "required": ["id"]
   }
@@ -748,7 +863,7 @@ export const TOOL_DEFINITIONS = [
 },
 {
   "name": "createTextMessage",
-  "description": "LOG a text message that was already sent by your registered third-party SMS system. This endpoint does NOT actually deliver an SMS — FUB only records it as a log entry on the person. \"Restricted - Registered Systems Only\": requires FUB_SYSTEM + FUB_SYSTEM_KEY env vars. To actually send an SMS to a lead, do it from FUB's UI or use your SMS provider's API directly.",
+  "description": "DEPRECATED AMBIGUOUS NAME: this LOGS a text message already sent by your registered third-party SMS system; it does NOT send or deliver SMS. Prefer logExternallySentTextMessage. Registered-system credentials are required.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -760,7 +875,24 @@ export const TOOL_DEFINITIONS = [
       "externalLabel": { "type": "string", "description": "Label shown to the user (e.g. 'My SMS App')" },
       "externalUrl":   { "type": "string", "description": "Link to view the original message in your system" }
     },
-    "required": ["personId", "message"]
+    "required": ["personId", "message", "toNumber", "fromNumber"]
+  }
+},
+{
+  "name": "logExternallySentTextMessage",
+  "description": "Log a text message that an external registered SMS system already sent. This never sends or delivers SMS. Requires legitimate FUB registered-system credentials.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "personId": { "type": "number", "description": "Person ID" },
+      "message": { "type": "string", "description": "Message body" },
+      "toNumber": { "type": "string", "description": "Recipient phone number" },
+      "fromNumber": { "type": "string", "description": "Sender phone number" },
+      "isIncoming": { "type": "boolean", "description": "Whether the external message was incoming" },
+      "externalLabel": { "type": "string", "description": "External system label" },
+      "externalUrl": { "type": "string", "description": "Link to the original message in the external system" }
+    },
+    "required": ["personId", "message", "toNumber", "fromNumber"]
   }
 },
 {
@@ -1189,20 +1321,38 @@ export const TOOL_DEFINITIONS = [
 // ==================== CUSTOM FIELDS ====================
 {
   "name": "listCustomFields",
-  "description": "List all custom fields",
-  "inputSchema": { "type": "object", "properties": {}, "required": [] }
-},
-{
-  "name": "createCustomField",
-  "description": "Create a custom field",
+  "description": "List custom fields. Paginated (FUB defaults to 10 per page) — pass limit=100 to fetch all in one call.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "name": { "type": "string", "description": "Field name" },
-      "type": { "type": "string", "description": "Field type (text, number, dropdown, etc)" },
-      "options": { "type": "array", "description": "Options for dropdown fields", "items": { "type": "string" } }
+      "limit": { "type": "number", "description": "Results per page (FUB default 10, max 100)" },
+      "offset": { "type": "number", "description": "Pagination offset" },
+      "label": { "type": "string", "description": "Filter by field label" },
+      "sort": { "type": "string", "description": "Sort expression" }
     },
-    "required": ["name", "type"]
+    "required": []
+  }
+},
+{
+  "name": "createCustomField",
+  "description": "Create a person custom-field definition. Account-owner administrative write. Field type cannot later be changed.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "label": { "type": "string", "description": "User-friendly field label" },
+      "name": { "type": "string", "description": "Deprecated compatibility alias for label" },
+      "type": { "type": "string", "enum": ["text", "date", "number", "dropdown"], "description": "Field type" },
+      "choices": { "type": "array", "description": "Choices for dropdown fields", "items": { "type": "string" } },
+      "options": { "type": "array", "description": "Deprecated compatibility alias for choices", "items": { "type": "string" } },
+      "isRecurring": { "type": "boolean", "description": "Whether a date repeats yearly" },
+      "hideIfEmpty": { "type": "boolean", "description": "Hide the field on a person when empty" },
+      "orderWeight": { "type": "integer", "description": "Custom sort weight" }
+    },
+    "required": ["type"],
+    "anyOf": [
+      { "required": ["label"] },
+      { "required": ["name"] }
+    ]
   }
 },
 {
@@ -1218,14 +1368,18 @@ export const TOOL_DEFINITIONS = [
 },
 {
   "name": "updateCustomField",
-  "description": "Update a custom field",
+  "description": "Update a person custom-field definition. Account-owner administrative write. Type is immutable and therefore is not accepted here.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "id": { "type": "number", "description": "Custom field ID" },
-      "name": { "type": "string", "description": "Name" },
-      "type": { "type": "string", "description": "Type" },
-      "options": { "type": "array", "description": "Options", "items": { "type": "string" } }
+      "label": { "type": "string", "description": "User-friendly field label" },
+      "name": { "type": "string", "description": "Deprecated compatibility alias for label" },
+      "choices": { "type": "array", "description": "Choices for dropdown fields", "items": { "type": "string" } },
+      "options": { "type": "array", "description": "Deprecated compatibility alias for choices", "items": { "type": "string" } },
+      "isRecurring": { "type": "boolean", "description": "Whether a date repeats yearly" },
+      "hideIfEmpty": { "type": "boolean", "description": "Hide the field when empty" },
+      "orderWeight": { "type": "integer", "description": "Custom sort weight" }
     },
     "required": ["id"]
   }
@@ -1245,17 +1399,25 @@ export const TOOL_DEFINITIONS = [
 // ==================== STAGES ====================
 {
   "name": "listStages",
-  "description": "List all pipeline stages",
-  "inputSchema": { "type": "object", "properties": {}, "required": [] }
+  "description": "List contact stages. These are not deal-pipeline stages; deal stages are nested in pipeline definitions.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "limit": { "type": "integer" },
+      "offset": { "type": "integer" },
+      "sort": { "type": "string" }
+    },
+    "required": []
+  }
 },
 {
   "name": "createStage",
-  "description": "Create a pipeline stage",
+  "description": "Create a contact stage. This does not create a deal-pipeline stage.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "name": { "type": "string", "description": "Stage name" },
-      "pipelineId": { "type": "number", "description": "Pipeline ID" }
+      "orderWeight": { "type": "integer", "description": "Sort order weight" }
     },
     "required": ["name"]
   }
@@ -1278,7 +1440,8 @@ export const TOOL_DEFINITIONS = [
     "type": "object",
     "properties": {
       "id": { "type": "number", "description": "Stage ID" },
-      "name": { "type": "string", "description": "Stage name" }
+      "name": { "type": "string", "description": "Stage name" },
+      "orderWeight": { "type": "integer", "description": "Sort order weight" }
     },
     "required": ["id", "name"]
   }
@@ -1306,24 +1469,42 @@ export const TOOL_DEFINITIONS = [
       "offset": { "type": "number", "description": "Offset for pagination" },
       "next": { "type": "string", "description": "Cursor for next page of results" },
       "sort": { "type": "string", "description": "Sort order" },
-      "fields": { "type": "string", "description": "Comma-separated list of fields to return" }
+      "fields": { "type": "string", "description": "Comma-separated list of fields to return" },
+      "personId": { "type": "number", "description": "Filter by person ID" },
+      "assignedTo": { "type": "string", "description": "Filter by assignee full name" },
+      "assignedUserId": { "type": "number", "description": "Filter by assignee user ID" },
+      "name": { "type": "string", "description": "Partial task-name match" },
+      "type": { "type": "string", "description": "Task type or comma-separated types" },
+      "isCompleted": { "type": "boolean", "description": "Filter by completion state" },
+      "due": { "type": "string", "enum": ["today", "overdue", "upcoming"], "description": "Due-date range shortcut" },
+      "dueStart": { "type": "string", "description": "Tasks due at or after this date-time" },
+      "dueEnd": { "type": "string", "description": "Tasks due at or before this date-time" }
     },
     "required": []
   }
 },
 {
   "name": "createTask",
-  "description": "Create a task",
+  "description": "Create a person-associated task with assignment, completion state, date/time, and reminder support. FUB has no native dealId task binding.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "personId": { "type": "number", "description": "Person ID" },
       "name": { "type": "string", "description": "Task name" },
-      "dueDate": { "type": "string", "description": "Due date ISO" },
+      "type": { "type": "string", "enum": ["Follow Up", "Call", "Text", "Email", "Appointment", "Showing", "Closing", "Open House", "Thank You"] },
+      "assignedTo": { "type": "string", "description": "Assigned user full name; required when assignedUserId is absent" },
       "assignedUserId": { "type": "number", "description": "Assigned user ID" },
-      "status": { "type": "string", "description": "Task status" }
+      "isCompleted": { "type": "boolean", "description": "Completion state" },
+      "dueDate": { "type": "string", "description": "Due date YYYY-MM-DD" },
+      "dueDateTime": { "type": "string", "description": "Due date-time with timezone suffix" },
+      "remindSecondsBefore": { "type": "integer", "minimum": 0, "description": "Reminder lead time; only valid with dueDateTime" },
+      "status": { "type": "string", "description": "Deprecated legacy completion alias; mapped to isCompleted" }
     },
-    "required": ["name"]
+    "required": ["personId"],
+    "anyOf": [
+      { "required": ["assignedTo"] },
+      { "required": ["assignedUserId"] }
+    ]
   }
 },
 {
@@ -1346,9 +1527,14 @@ export const TOOL_DEFINITIONS = [
       "id": { "type": "number", "description": "Task ID" },
       "personId": { "type": "number", "description": "Person ID" },
       "name": { "type": "string", "description": "Name" },
-      "dueDate": { "type": "string", "description": "Due date" },
+      "type": { "type": "string", "enum": ["Follow Up", "Call", "Text", "Email", "Appointment", "Showing", "Closing", "Open House", "Thank You"] },
+      "assignedTo": { "type": "string", "description": "Assigned user full name" },
       "assignedUserId": { "type": "number", "description": "Assigned user" },
-      "status": { "type": "string", "description": "Status" }
+      "isCompleted": { "type": "boolean", "description": "Completion state" },
+      "dueDate": { "type": "string", "description": "Due date YYYY-MM-DD" },
+      "dueDateTime": { "type": "string", "description": "Due date-time with timezone suffix" },
+      "remindSecondsBefore": { "type": "integer", "minimum": 0 },
+      "status": { "type": "string", "description": "Deprecated legacy completion alias; mapped to isCompleted" }
     },
     "required": ["id"]
   }
@@ -1375,14 +1561,17 @@ export const TOOL_DEFINITIONS = [
       "limit": { "type": "number", "description": "Maximum number of results to return" },
       "next": { "type": "string", "description": "Cursor for next page of results" },
       "offset": { "type": "number", "description": "Offset for pagination" },
-      "personId": { "type": "number", "description": "Filter by person" }
+      "personId": { "type": "number", "description": "Filter by person" },
+      "userId": { "type": "number", "description": "Filter by FUB user" },
+      "start": { "type": "string", "description": "Start date filter" },
+      "end": { "type": "string", "description": "End date filter" }
     },
     "required": []
   }
 },
 {
   "name": "createAppointment",
-  "description": "Create an appointment. FUB uses start/end (not startTime/endTime), typeId/outcomeId (not appointmentTypeId/appointmentOutcomeId), and invitees:[{type:'person'|'user',id}] (personId is NOT a top-level field).",
+  "description": "Create an appointment. FUB uses start/end, typeId/outcomeId, and invitees containing {personId,...} or {userId,...}. Legacy {type,id} invitees are normalized.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -1390,12 +1579,13 @@ export const TOOL_DEFINITIONS = [
       "start": { "type": "string", "description": "Start ISO 8601 (required)" },
       "end": { "type": "string", "description": "End ISO 8601 (required)" },
       "description": { "type": "string", "description": "Description" },
-      "invitees": { "type": "array", "description": "Array of {type:'person'|'user', id:int}", "items": { "type": "object" } },
+      "invitees": { "type": "array", "description": "Array of FUB person objects ({personId,...}) and/or user objects ({userId,...}); legacy {type,id} is normalized", "items": { "type": "object" } },
       "allDay": { "type": "boolean" },
       "location": { "type": "string", "description": "Location" },
       "typeId": { "type": "number", "description": "Appointment type ID" },
       "outcomeId": { "type": "number", "description": "Appointment outcome ID" },
-      "createdById": { "type": "number", "description": "Creator user ID (admin only)" }
+      "createdById": { "type": "number", "description": "Creator user ID (admin only)" },
+      "sendInvitation": { "type": "boolean", "description": "Query flag: send invitation email (and configured reminder) to invitees" }
     },
     "required": ["title", "start", "end"]
   }
@@ -1427,8 +1617,9 @@ export const TOOL_DEFINITIONS = [
       "location": { "type": "string" },
       "typeId": { "type": "number", "description": "Type ID" },
       "outcomeId": { "type": "number", "description": "Outcome ID" }
+      ,"sendInvitation": { "type": "boolean", "description": "Query flag: send an update invitation to invitees" }
     },
-    "required": ["id"]
+    "required": ["id", "start", "end"]
   }
 },
 {
@@ -1671,28 +1862,22 @@ export const TOOL_DEFINITIONS = [
   "inputSchema": {
     "type": "object",
     "properties": {
-      "limit": { "type": "number", "description": "Maximum number of results to return" },
-      "offset": { "type": "number", "description": "Offset for pagination" },
-      "next": { "type": "string", "description": "Cursor for next page of results" },
-      "sort": { "type": "string", "description": "Sort order" },
-      "fields": { "type": "string", "description": "Comma-separated list of fields to return" },
-      "id": { "type": "string", "description": "Comma-separated deal IDs" },
       "pipelineId": { "type": "number", "description": "Filter by pipeline" },
-      "stageId": { "type": "number", "description": "Filter by stage (numeric stage ID)" },
       "personId": { "type": "number", "description": "Return deals linked to a specific person" },
       "userId": { "type": "number", "description": "Return deals assigned to a specific user" },
       "includeArchived": { "type": "integer", "enum": [0, 1], "description": "Set to 1 to include deals with status Archived (default 0)" },
       "includeDeleted": { "type": "integer", "enum": [0, 1], "description": "Set to 1 to include deals with status Deleted (default 0)" },
-      "status": { "type": "string", "enum": ["Active", "Archived"], "description": "Only return deals with this status. For deleted deals use includeDeleted=1 (the API's \"Deleted\" value does not filter — it returns all statuses)." }
+      "status": { "type": "string", "enum": ["Active", "Archived", "Deleted"], "description": "Only return deals with this official status. Use includeDeleted=1 to ensure deleted deals are surfaced." }
     },
     "required": []
   }
 },
 {
   "name": "createDeal",
-  "description": "Create a deal. FUB expects peopleIds (array) and price (number). name + stageId required.",
+  "description": "Create a deal. FUB expects peopleIds (array) and price (number). name + stageId required. Account-specific custom* values are accepted as additional top-level properties.",
   "inputSchema": {
     "type": "object",
+    "additionalProperties": true,
     "properties": {
       "name": { "type": "string", "description": "Deal name" },
       "stageId": { "type": "number", "description": "Stage ID (required)" },
@@ -1727,9 +1912,10 @@ export const TOOL_DEFINITIONS = [
 },
 {
   "name": "updateDeal",
-  "description": "Update a deal. Use price (not value) and peopleIds (not personId).",
+  "description": "Update a deal. Use price (not value) and peopleIds (not personId). Account-specific custom* values are accepted as additional top-level properties; prefer setDealCustomFields for validation and dry-run safety.",
   "inputSchema": {
     "type": "object",
+    "additionalProperties": true,
     "properties": {
       "id": { "type": "number", "description": "Deal ID" },
       "name": { "type": "string", "description": "Name" },
@@ -1819,24 +2005,36 @@ export const TOOL_DEFINITIONS = [
 // ==================== DEAL CUSTOM FIELDS ====================
 {
   "name": "listDealCustomFields",
-  "description": "List deal custom fields",
-  "inputSchema": { "type": "object", "properties": {}, "required": [] }
+  "description": "List deal custom fields. Paginated (FUB defaults to 10 per page) — pass limit=100 to fetch all in one call.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "limit": { "type": "number", "description": "Results per page (FUB default 10, max 100)" },
+      "offset": { "type": "number", "description": "Pagination offset" },
+      "label": { "type": "string", "description": "Filter by field label" },
+      "sort": { "type": "string", "description": "Sort expression" }
+    },
+    "required": []
+  }
 },
 {
   "name": "createDealCustomField",
-  "description": "Create a deal custom field. FUB expects 'label' (not 'name') and 'choices' (not 'options').",
+  "description": "Create a deal custom-field definition. Official names are label/choices; legacy name/options aliases remain accepted.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "label": { "type": "string", "description": "User-friendly field name" },
-      "type": { "type": "string", "description": "Field type: text, date, number, dropdown" },
+      "name": { "type": "string", "description": "Deprecated compatibility alias for label" },
+      "type": { "type": "string", "enum": ["text", "date", "number", "dropdown"], "description": "Field type" },
       "choices": { "type": "array", "description": "Dropdown choices (dropdown only)", "items": { "type": "string" } },
+      "options": { "type": "array", "description": "Deprecated compatibility alias for choices", "items": { "type": "string" } },
       "isRecurring": { "type": "boolean" },
       "hideIfEmpty": { "type": "boolean" },
-      "orderWeight": { "type": "number" },
+      "orderWeight": { "type": "integer" },
       "readOnly": { "type": "boolean" }
     },
-    "required": ["label", "type"]
+    "required": ["type"],
+    "anyOf": [{ "required": ["label"] }, { "required": ["name"] }]
   }
 },
 {
@@ -1852,17 +2050,18 @@ export const TOOL_DEFINITIONS = [
 },
 {
   "name": "updateDealCustomField",
-  "description": "Update a deal custom field",
+  "description": "Update a deal custom-field definition. Account-owner administrative write. Field type is immutable and therefore is not accepted here.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "id": { "type": "number", "description": "Field ID" },
       "label": { "type": "string", "description": "User-friendly field name" },
-      "type": { "type": "string", "description": "Field type" },
+      "name": { "type": "string", "description": "Deprecated compatibility alias for label" },
       "choices": { "type": "array", "items": { "type": "string" } },
+      "options": { "type": "array", "description": "Deprecated compatibility alias for choices", "items": { "type": "string" } },
       "isRecurring": { "type": "boolean" },
       "hideIfEmpty": { "type": "boolean" },
-      "orderWeight": { "type": "number" },
+      "orderWeight": { "type": "integer" },
       "readOnly": { "type": "boolean" }
     },
     "required": ["id"]
@@ -2059,55 +2258,124 @@ export const TOOL_DEFINITIONS = [
   "inputSchema": { "type": "object", "properties": {}, "required": [] }
 },
 
+// ==================== RATE LIMITS ====================
+{
+  "name": "getRateLimitUsage",
+  "description": "Get the registered system's rolling 24-hour FUB API usage and rate-limit hits. FUB caches this result for 30 seconds; poll no more than once per minute. Requires legitimate registered-system credentials.",
+  "inputSchema": { "type": "object", "properties": {}, "required": [] }
+},
+{
+  "name": "getRateLimitLimits",
+  "description": "Get the rate limits currently configured for the registered FUB system. Requires legitimate registered-system credentials.",
+  "inputSchema": { "type": "object", "properties": {}, "required": [] }
+},
+
 // ==================== INBOX APPS ====================
 {
   "name": "inboxAppAddMessage",
-  "description": "Add a message to an inbox app conversation",
+  "description": "Log a message in a published Inbox App conversation. Requires legitimate registered-system credentials. Legacy conversationId/timestamp aliases are accepted.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "conversationId": { "type": "string", "description": "Conversation ID" },
-      "message": { "type": "string", "description": "Message content" },
-      "sender": { "type": "object", "description": "Sender info" },
-      "timestamp": { "type": "string", "description": "ISO timestamp" }
+      "inboxAppId": { "type": ["string", "number"], "description": "Published Inbox App ID used in the endpoint path" },
+      "externalConversationId": { "type": "string", "description": "Your unique external conversation identifier" },
+      "conversationId": { "type": "string", "description": "Deprecated compatibility alias for externalConversationId" },
+      "externalMessageId": { "type": "string", "description": "Your unique external message identifier" },
+      "replyToExternalMessageId": { "type": "string", "description": "External message ID being replied to" },
+      "sentAt": { "type": "string", "description": "ISO-8601 UTC delivery time; defaults to now" },
+      "timestamp": { "type": "string", "description": "Deprecated compatibility alias for sentAt" },
+      "subject": { "type": "string", "description": "Conversation subject" },
+      "message": { "type": "string", "description": "Plaintext message body" },
+      "isIncoming": { "type": "boolean", "description": "Whether the message was incoming to the external system" },
+      "sender": { "type": "object", "description": "Sender identity: one FUB user/person/relationship/participant ID or external name/email/phone" },
+      "isAutomation": { "type": "boolean", "description": "Whether the sender is automated" },
+      "person": { "type": "object", "description": "Conversation person; required on the first message" },
+      "owner": { "type": "object", "description": "Conversation owner userId or inboxId; required on the first message" }
     },
-    "required": ["conversationId", "message"]
+    "required": ["inboxAppId", "externalMessageId", "message", "isIncoming", "sender"],
+    "anyOf": [
+      { "required": ["externalConversationId"] },
+      { "required": ["conversationId"] }
+    ]
+  }
+},
+{
+  "name": "inboxAppAddSystemConfirmationMessage",
+  "description": "Add a success/info/error system-confirmation message to an Inbox App conversation. Requires a legitimate registered system and published Inbox App.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "inboxAppId": { "type": "number", "description": "Published Inbox App ID used in the endpoint path" },
+      "externalConversationId": { "type": "string", "description": "External conversation identifier" },
+      "externalMessageId": { "type": "string", "description": "External message identifier" },
+      "message": { "type": "string", "description": "Plaintext confirmation message" },
+      "type": { "type": "string", "enum": ["success", "info", "error"], "description": "Confirmation message type" },
+      "person": { "type": "object", "description": "Person object; required on the first message in a conversation" },
+      "owner": { "type": "object", "description": "Owner userId or inboxId; required on the first message in a conversation" }
+    },
+    "required": ["inboxAppId", "externalConversationId", "externalMessageId", "message"]
   }
 },
 {
   "name": "inboxAppUpdateMessage",
-  "description": "Update an inbox app message",
+  "description": "Update Inbox App message delivery metadata. This does not edit message content. Requires legitimate registered-system credentials.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "messageId": { "type": "string", "description": "Message ID" },
-      "message": { "type": "string", "description": "Updated message" }
+      "inboxAppId": { "type": ["string", "number"], "description": "Published Inbox App ID used in the endpoint path" },
+      "id": { "type": "number", "description": "FUB Inbox App Message ID" },
+      "messageId": { "type": "number", "description": "Deprecated compatibility alias for id" },
+      "externalMessageId": { "type": "string", "description": "External message ID; identifies the message when id is omitted, or changes it when id is supplied" },
+      "deliveryStatus": { "type": "string", "enum": ["Sent", "Delivered", "Read", "Not Delivered"], "description": "Delivery status" },
+      "deliveryStatusErrorMessage": { "type": "string", "description": "User-facing error for Not Delivered status" }
     },
-    "required": ["messageId", "message"]
+    "required": ["inboxAppId"],
+    "anyOf": [
+      { "required": ["id"] },
+      { "required": ["messageId"] },
+      { "required": ["externalMessageId"] }
+    ]
   }
 },
 {
   "name": "inboxAppAddNote",
-  "description": "Add a note to an inbox app conversation",
+  "description": "Add a plaintext note to an Inbox App conversation. Requires legitimate registered-system credentials. Legacy conversationId/note aliases are accepted.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "conversationId": { "type": "string", "description": "Conversation ID" },
-      "note": { "type": "string", "description": "Note content" }
+      "inboxAppId": { "type": ["string", "number"], "description": "Published Inbox App ID used in the endpoint path" },
+      "externalConversationId": { "type": "string", "description": "External conversation identifier" },
+      "conversationId": { "type": "string", "description": "Deprecated compatibility alias for externalConversationId" },
+      "body": { "type": "string", "description": "Plaintext note body" },
+      "note": { "type": "string", "description": "Deprecated compatibility alias for body" },
+      "user": { "type": "object", "description": "User adding the note, identified by id or name/email" }
     },
-    "required": ["conversationId", "note"]
+    "required": ["inboxAppId", "user"],
+    "allOf": [
+      { "anyOf": [{ "required": ["externalConversationId"] }, { "required": ["conversationId"] }] },
+      { "anyOf": [{ "required": ["body"] }, { "required": ["note"] }] }
+    ]
   }
 },
 {
   "name": "inboxAppUpdateConversation",
-  "description": "Update an inbox app conversation status",
+  "description": "Update an Inbox App conversation. Requires legitimate registered-system credentials. Legacy conversationId/status aliases are accepted for compatibility.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "conversationId": { "type": "string", "description": "Conversation ID" },
-      "status": { "type": "string", "description": "New status" }
+      "inboxAppId": { "type": ["string", "number"], "description": "Published Inbox App ID used in the endpoint path" },
+      "externalConversationId": { "type": "string", "description": "External conversation identifier" },
+      "conversationId": { "type": "string", "description": "Deprecated compatibility alias for externalConversationId" },
+      "subject": { "type": "string", "description": "Conversation subject" },
+      "archived": { "type": "boolean", "description": "Archive or unarchive the conversation" },
+      "permanentlyArchived": { "type": "boolean", "description": "Permanently archive and disable replies/notes" },
+      "person": { "type": "object", "description": "Person association, changeable only before a FUB person ID is set" },
+      "assignedUserId": { "type": "number", "description": "Assigned FUB user; 0 restores owner" },
+      "assignedInboxId": { "type": "number", "description": "Assigned Team Inbox; 0 restores owner" },
+      "status": { "type": "string", "enum": ["active", "archived"], "description": "Deprecated compatibility alias translated to archived" }
     },
-    "required": ["conversationId"]
+    "required": ["inboxAppId"],
+    "anyOf": [{ "required": ["externalConversationId"] }, { "required": ["conversationId"] }]
   }
 },
 {
@@ -2116,9 +2384,12 @@ export const TOOL_DEFINITIONS = [
   "inputSchema": {
     "type": "object",
     "properties": {
-      "conversationId": { "type": "string", "description": "Conversation ID" }
+      "inboxAppId": { "type": ["string", "number"], "description": "Published Inbox App ID" },
+      "externalConversationId": { "type": "string", "description": "External conversation identifier" },
+      "conversationId": { "type": "string", "description": "Deprecated compatibility alias for externalConversationId" }
     },
-    "required": ["conversationId"]
+    "required": ["inboxAppId"],
+    "anyOf": [{ "required": ["externalConversationId"] }, { "required": ["conversationId"] }]
   }
 },
 {
@@ -2127,10 +2398,25 @@ export const TOOL_DEFINITIONS = [
   "inputSchema": {
     "type": "object",
     "properties": {
-      "conversationId": { "type": "string", "description": "Conversation ID" },
-      "personId": { "type": "number", "description": "Person ID to add" }
+      "inboxAppId": { "type": ["string", "number"], "description": "Published Inbox App ID" },
+      "externalConversationId": { "type": "string", "description": "External conversation identifier" },
+      "conversationId": { "type": "string", "description": "Deprecated compatibility alias for externalConversationId" },
+      "personId": { "type": "number", "description": "FUB Person ID; mutually exclusive with other identities" },
+      "userId": { "type": "number", "description": "FUB User ID; mutually exclusive with other identities" },
+      "relationshipId": { "type": "number", "description": "FUB Relationship ID; mutually exclusive with other identities" },
+      "name": { "type": "string", "description": "External participant name" },
+      "email": { "type": "string", "description": "External participant email" },
+      "phone": { "type": "string", "description": "External participant phone" },
+      "isAutomation": { "type": "boolean", "description": "Whether this participant is automated" }
     },
-    "required": ["conversationId", "personId"]
+    "required": ["inboxAppId"],
+    "allOf": [
+      { "anyOf": [{ "required": ["externalConversationId"] }, { "required": ["conversationId"] }] },
+      { "anyOf": [
+        { "required": ["personId"] }, { "required": ["userId"] }, { "required": ["relationshipId"] },
+        { "required": ["name"] }, { "required": ["email"] }, { "required": ["phone"] }
+      ] }
+    ]
   }
 },
 {
@@ -2139,9 +2425,17 @@ export const TOOL_DEFINITIONS = [
   "inputSchema": {
     "type": "object",
     "properties": {
-      "id": { "type": "number", "description": "Participant ID" }
+      "inboxAppId": { "type": ["string", "number"], "description": "Published Inbox App ID" },
+      "externalConversationId": { "type": "string", "description": "External conversation identifier" },
+      "conversationId": { "type": "string", "description": "Deprecated compatibility alias for externalConversationId" },
+      "participantId": { "type": ["string", "number"], "description": "Participant ID" },
+      "id": { "type": ["string", "number"], "description": "Deprecated compatibility alias for participantId" }
     },
-    "required": ["id"]
+    "required": ["inboxAppId"],
+    "allOf": [
+      { "anyOf": [{ "required": ["externalConversationId"] }, { "required": ["conversationId"] }] },
+      { "anyOf": [{ "required": ["participantId"] }, { "required": ["id"] }] }
+    ]
   }
 },
 {
@@ -2163,15 +2457,22 @@ export const TOOL_DEFINITIONS = [
   "inputSchema": {
     "type": "object",
     "properties": {
-      "id": { "type": "number", "description": "Installation ID" }
+      "inboxAppId": { "type": ["string", "number"], "description": "Inbox App installation ID" },
+      "id": { "type": ["string", "number"], "description": "Deprecated compatibility alias for inboxAppId" }
     },
-    "required": ["id"]
+    "anyOf": [{ "required": ["inboxAppId"] }, { "required": ["id"] }]
   }
 },
 {
   "name": "listInboxAppInstallations",
   "description": "List inbox app installations. Requires a registered third-party system (FUB_SYSTEM + FUB_SYSTEM_KEY). On unregistered accounts FUB returns 404 'Requested resource was not found'.",
-  "inputSchema": { "type": "object", "properties": {}, "required": [] }
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "publishedInboxAppId": { "type": ["string", "number"], "description": "Published Inbox App ID whose installations should be listed" }
+    },
+    "required": ["publishedInboxAppId"]
+  }
 },
 
 // ==================== REACTIONS ====================
@@ -2266,13 +2567,16 @@ export const TOOL_DEFINITIONS = [
 },
 {
   "name": "bulkUpdatePeople",
-  "description": "Update multiple people with the same changes. Rate-limited to stay within FUB's 25 PUTs per 10 seconds. Returns results for each person.",
+  "description": "Update multiple people with the same changes using bounded concurrency, rate-aware retries, optional updated-timestamp conflict checks, and per-person results.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "ids": { "type": "array", "items": { "type": "number" }, "description": "Array of person IDs to update" },
       "mergeTags": { "type": "boolean", "description": "Merge tags instead of replacing" },
-      "updates": { "type": "object", "description": "Fields to update on each person (same fields as updatePerson: tags, stage, assignedTo, etc.)" }
+      "updates": { "type": "object", "description": "Fields to update on each person (same fields as updatePerson: tags, stage, assignedTo, custom* fields, etc.)" },
+      "expectedUpdatedAtById": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Optional person-id to expected updated timestamp map" },
+      "dryRun": { "type": "boolean", "default": true },
+      "concurrency": { "type": "integer", "minimum": 1, "maximum": 5, "default": 2 }
     },
     "required": ["ids", "updates"]
   }
@@ -2288,6 +2592,129 @@ export const TOOL_DEFINITIONS = [
     "required": []
   }
 },
+{
+  "name": "getCapabilityStatus",
+  "description": "Read-only diagnostic showing MCP version, account role, Safe Mode, administrative-write setting, registered-system status, and per-tool usability without exposing credentials.",
+  "inputSchema": { "type": "object", "properties": {}, "required": [] }
+},
+{
+  "name": "resolveCustomFieldNames",
+  "description": "Resolve person or deal custom-field labels/API names to the exact FUB custom* API names and types. Read-only.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "entityType": { "type": "string", "enum": ["person", "deal"] },
+      "names": { "type": "array", "items": { "type": "string" }, "description": "Field labels or exact custom* API names" }
+    },
+    "required": ["entityType", "names"]
+  }
+},
+{
+  "name": "validatePersonCustomFields",
+  "description": "Resolve and type-check person custom-field values without writing. Optionally include a personId to show current values and conflicts.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "personId": { "type": "number" },
+      "values": { "type": "object", "additionalProperties": true, "description": "Values keyed by field label or custom* API name; null means clear" },
+      "expected": { "type": "object", "additionalProperties": true, "description": "Optional expected current values for conflict detection" }
+    },
+    "required": ["values"]
+  }
+},
+{
+  "name": "setPersonCustomFields",
+  "description": "Safely set or change validated person custom-field values. Defaults to dry-run; pass dryRun=false to write. Supports expected-value conflict detection and null clearing.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "personId": { "type": "number" },
+      "values": { "type": "object", "additionalProperties": true, "description": "Values keyed by field label or custom* API name" },
+      "expected": { "type": "object", "additionalProperties": true, "description": "Expected current values; mismatches fail closed" },
+      "dryRun": { "type": "boolean", "default": true }
+    },
+    "required": ["personId", "values"]
+  }
+},
+{
+  "name": "clearPersonCustomFields",
+  "description": "Clear selected person custom-field values by writing null. Defaults to dry-run and is blocked in Safe Mode.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "personId": { "type": "number" },
+      "fields": { "type": "array", "items": { "type": "string" }, "description": "Field labels or custom* API names to clear" },
+      "expected": { "type": "object", "additionalProperties": true },
+      "dryRun": { "type": "boolean", "default": true }
+    },
+    "required": ["personId", "fields"]
+  }
+},
+{
+  "name": "validateDealCustomFields",
+  "description": "Resolve and type-check deal custom-field values without writing. Optionally include a dealId to show current values and conflicts.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "dealId": { "type": "number" },
+      "values": { "type": "object", "additionalProperties": true, "description": "Values keyed by field label or custom* API name; null means clear" },
+      "expected": { "type": "object", "additionalProperties": true }
+    },
+    "required": ["values"]
+  }
+},
+{
+  "name": "setDealCustomFields",
+  "description": "Safely set or change validated deal custom-field values. Defaults to dry-run; pass dryRun=false to write. Supports expected-value conflict detection and null clearing.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "dealId": { "type": "number" },
+      "values": { "type": "object", "additionalProperties": true, "description": "Values keyed by field label or custom* API name" },
+      "expected": { "type": "object", "additionalProperties": true, "description": "Expected current values; mismatches fail closed" },
+      "dryRun": { "type": "boolean", "default": true }
+    },
+    "required": ["dealId", "values"]
+  }
+},
+{
+  "name": "clearDealCustomFields",
+  "description": "Clear selected deal custom-field values by writing null. Defaults to dry-run and is blocked in Safe Mode.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "dealId": { "type": "number" },
+      "fields": { "type": "array", "items": { "type": "string" }, "description": "Field labels or custom* API names to clear" },
+      "expected": { "type": "object", "additionalProperties": true },
+      "dryRun": { "type": "boolean", "default": true }
+    },
+    "required": ["dealId", "fields"]
+  }
+},
+{
+  "name": "bulkUpdateDeals",
+  "description": "Rate-aware bounded bulk deal update with conflict checks, bounded retries, dry-run by default, and an independent result for every item.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "number" },
+            "updates": { "type": "object", "additionalProperties": true },
+            "expected": { "type": "object", "additionalProperties": true }
+          },
+          "required": ["id", "updates"]
+        }
+      },
+      "dryRun": { "type": "boolean", "default": true },
+      "concurrency": { "type": "integer", "minimum": 1, "maximum": 5, "default": 2 }
+    },
+    "required": ["items"]
+  }
+},
 
 // ==================== META (about + help) ====================
 {
@@ -2301,21 +2728,298 @@ export const TOOL_DEFINITIONS = [
   "inputSchema": { "type": "object", "properties": {}, "required": [] }
 }
 
-]; // end TOOL_DEFINITIONS
+]; // end BASE_TOOL_DEFINITIONS
+
+export const LIST_TOOL_SPECS = Object.freeze({
+  listEvents: { path: '/events', keys: ['events'], paginated: true },
+  listPeople: { path: '/people', keys: ['people'], paginated: true },
+  listUnclaimed: { path: '/people/unclaimed', keys: ['people'], paginated: true },
+  listRelationships: { path: '/peopleRelationships', keys: ['peopleRelationships', 'peoplerelationships'], paginated: true },
+  listNotes: { path: '/notes', keys: ['notes'], paginated: true },
+  listCalls: { path: '/calls', keys: ['calls'], paginated: true },
+  listTextMessages: { path: '/textMessages', keys: ['textMessages', 'textmessages'], paginated: true },
+  listUsers: { path: '/users', keys: ['users'], paginated: true },
+  listSmartLists: { path: '/smartLists', keys: ['smartLists', 'smartlists'], paginated: true },
+  listActionPlans: { path: '/actionPlans', keys: ['actionPlans', 'actionplans'], paginated: true },
+  listActionPlansPeople: { path: '/actionPlansPeople', keys: ['actionPlansPeople', 'actionplanspeople'], paginated: true },
+  listAutomations: { path: '/automations', keys: ['automations', 'automationsnew', 'automationsNew'], paginated: true },
+  listAutomationsPeople: { path: '/automationsPeople', keys: ['automationsPeople', 'automationspeople'], paginated: true },
+  listTemplates: { path: '/templates', keys: ['templates'], paginated: true },
+  listTextMessageTemplates: { path: '/textMessageTemplates', keys: ['textMessageTemplates', 'textmessagetemplates'], paginated: true },
+  listEmEvents: { path: '/emEvents', keys: ['emEvents', 'emevents'], paginated: true },
+  listEmCampaigns: { path: '/emCampaigns', keys: ['emCampaigns', 'emcampaigns'], paginated: true },
+  listCustomFields: { path: '/customFields', keys: ['customFields', 'customfields'], paginated: true },
+  listStages: { path: '/stages', keys: ['stages'], paginated: true },
+  listTasks: { path: '/tasks', keys: ['tasks'], paginated: true },
+  listAppointments: { path: '/appointments', keys: ['appointments'], paginated: true },
+  listAppointmentTypes: { path: '/appointmentTypes', keys: ['appointmentTypes', 'appointmenttypes'], paginated: true },
+  listAppointmentOutcomes: { path: '/appointmentOutcomes', keys: ['appointmentOutcomes', 'appointmentoutcomes'], paginated: true },
+  listWebhooks: { path: '/webhooks', keys: ['webhooks'], paginated: true },
+  listPipelines: { path: '/pipelines', keys: ['pipelines'], paginated: true },
+  listDeals: { path: '/deals', keys: ['deals'], paginated: true },
+  listDealCustomFields: { path: '/dealCustomFields', keys: ['dealCustomFields', 'dealcustomfields'], paginated: true },
+  listGroups: { path: '/groups', keys: ['groups'], paginated: true },
+  listRoundRobinGroups: { path: '/groups/roundRobin', keys: ['groups'], paginated: false },
+  listTeams: { path: '/teams', keys: ['teams'], paginated: true },
+  listTeamInboxes: { path: '/teamInboxes', keys: ['teamInboxes', 'teaminboxes'], paginated: false },
+  listPonds: { path: '/ponds', keys: ['ponds'], paginated: true },
+  listTimeframes: { path: '/timeframes', keys: ['timeframes'], paginated: false },
+  listInboxAppInstallations: { path: '/inboxApps/installedApps/{publishedInboxAppId}', keys: ['inboxApps'], paginated: false }
+});
+
+const LIST_TOOL_EXTRA_PROPERTIES = {
+  listPeople: {
+    customFilters: { type: 'object', additionalProperties: true, description: 'Account-specific custom* filters; keys must start with custom' }
+  },
+  listUsers: {
+    role: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' }, includeDeleted: { type: 'integer', enum: [0, 1] }
+  },
+  listActionPlans: {
+    sort: { type: 'string' }, status: { type: 'string' }, names: { type: 'string' }, ids: { type: 'string' }
+  },
+  listAutomations: {
+    status: { type: 'string' }, enabledOnly: { type: 'boolean' }, manualOnly: { type: 'boolean' }
+  },
+  listAutomationsPeople: { status: { type: 'string' } },
+  listEmEvents: { type: { type: 'string' }, personId: { type: 'number' }, updatedAfter: { type: 'string' } },
+  listEmCampaigns: { origin: { type: 'string' }, originId: { type: 'string' } },
+  listGroups: { type: { type: 'string' }, sort: { type: 'string' } },
+  listPipelines: { name: { type: 'string' } },
+  listWebhooks: { sort: { type: 'string' }, event: { type: 'string' }, status: { type: 'string' } }
+};
+
+function enrichToolDefinition(tool) {
+  const spec = LIST_TOOL_SPECS[tool.name];
+  const extras = LIST_TOOL_EXTRA_PROPERTIES[tool.name] || {};
+  if (!spec && Object.keys(extras).length === 0) return fixToolSchema(tool);
+  const pagination = spec?.paginated ? {
+    autoPaginate: { type: 'boolean', default: false, description: 'Fetch successive pages automatically' },
+    maxRecords: { type: 'integer', minimum: 1, maximum: 5000, default: 500, description: 'Hard cap for auto-pagination' }
+  } : {};
+  return fixToolSchema({
+    ...tool,
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: { ...(tool.inputSchema?.properties || {}), ...extras, ...pagination }
+    }
+  }, { paginated: Boolean(spec?.paginated) });
+}
+
+export const TOOL_DEFINITIONS = applyToolPolicies(BASE_TOOL_DEFINITIONS.map(enrichToolDefinition));
+
+function responseCollection(data, keys) {
+  return keys.map(key => data?.[key]).find(Array.isArray) || [];
+}
+
+function flattenPeopleCustomFilters(params) {
+  const { customFilters, ...rest } = params;
+  if (!customFilters) return rest;
+  for (const key of Object.keys(customFilters)) {
+    if (!key.startsWith('custom')) throw new Error(`Custom people filter keys must start with "custom": ${key}`);
+  }
+  return { ...rest, ...customFilters };
+}
+
+async function autoPaginateList(name, rawArgs) {
+  const spec = LIST_TOOL_SPECS[name];
+  if (!spec?.paginated) throw new Error(`${name} does not support auto-pagination.`);
+  const maxRecords = Math.max(1, Math.min(Number(rawArgs.maxRecords) || 500, 5000));
+  const { limit, offset, next, ...supplied } = shapeArgs(name, stripMetaParams(rawArgs));
+  const params = name === 'listPeople' ? flattenPeopleCustomFilters(supplied) : supplied;
+  const pageSize = Math.max(1, Math.min(Number(rawArgs.limit) || 100, 100, maxRecords));
+  const start = Math.max(0, Number(offset) || 0);
+  // FUB refuses offsets of 2,000 and up. Its "next" marker has no such limit, but only follows the default sort, so
+  // offsets are used for the first pages and "next" takes over whenever FUB returns one.
+  let position = next ? { next } : { offset: start };
+  const records = [];
+  let lastMetadata = null;
+  let pages = 0;
+  let more = false;
+
+  while (records.length < maxRecords) {
+    const want = Math.min(pageSize, maxRecords - records.length);
+    const response = await fubApi.get(spec.path, { params: { ...params, limit: want, ...position } });
+    const page = responseCollection(response.data, spec.keys);
+    records.push(...page.slice(0, want));
+    lastMetadata = response.data?._metadata || null;
+    pages += 1;
+    const total = Number(lastMetadata?.total);
+    const seen = start + records.length;
+    more = page.length >= want && !(Number.isFinite(total) && !next && seen >= total);
+    if (!more) break;
+    if (lastMetadata?.next) position = { next: lastMetadata.next };
+    else if (seen >= 2000) break;
+    else position = { offset: seen };
+  }
+
+  if (name === 'listCalls') records.forEach(redactRecordingUrl);
+  return {
+    [spec.keys[0]]: records,
+    _metadata: {
+      autoPaginated: true,
+      pages,
+      count: records.length,
+      maxRecords,
+      truncated: more,
+      lastPage: lastMetadata
+    }
+  };
+}
+
+async function fetchAllCustomFieldDefinitions(entityType) {
+  const path = entityType === 'deal' ? '/dealCustomFields' : '/customFields';
+  const keys = entityType === 'deal'
+    ? ['dealCustomFields', 'dealcustomfields']
+    : ['customFields', 'customfields'];
+  const fields = [];
+  const pageSize = 100;
+  for (let offset = 0; offset < 5000; offset += pageSize) {
+    const response = await fubApiWithRetry('get', path, { params: { limit: pageSize, offset } });
+    const page = responseCollection(response.data, keys);
+    fields.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return normalizeFieldDefinitions(fields, entityType);
+}
+
+async function validateCustomFieldRequest(entityType, request) {
+  const fields = await fetchAllCustomFieldDefinitions(entityType);
+  const validation = validateCustomFieldValues(fields, request.values);
+  const id = entityType === 'deal' ? request.dealId : request.personId;
+  let record = null;
+  let current = null;
+  let conflicts = [];
+
+  if (id !== undefined && validation.fields.length) {
+    const response = await fubApiWithRetry('get', `/${entityType === 'deal' ? 'deals' : 'people'}/${id}`);
+    record = response.data?.[entityType] || response.data;
+    const apiNames = validation.fields.map(field => field.name);
+    current = customFieldSnapshot(record, apiNames);
+    if (request.expected) {
+      const expectedValidation = validateCustomFieldValues(fields, request.expected);
+      if (!expectedValidation.valid) {
+        validation.errors.push(...expectedValidation.errors.map(error => ({ ...error, code: `expected_${error.code}` })));
+        validation.valid = false;
+      } else {
+        conflicts = detectCustomFieldConflicts(record, expectedValidation.resolvedValues, apiNames);
+      }
+    }
+  }
+
+  return { ...validation, definitionsInspected: fields.length, current, conflicts };
+}
+
+async function setCustomFieldValues(entityType, request) {
+  const idKey = entityType === 'deal' ? 'dealId' : 'personId';
+  const resource = entityType === 'deal' ? 'deals' : 'people';
+  const id = request[idKey];
+  const dryRun = request.dryRun !== false;
+  const validation = await validateCustomFieldRequest(entityType, request);
+  const plan = {
+    entityType,
+    id,
+    dryRun,
+    valid: validation.valid,
+    fields: validation.fields,
+    current: validation.current,
+    proposed: validation.resolvedValues,
+    warnings: validation.warnings,
+    errors: validation.errors,
+    conflicts: validation.conflicts
+  };
+  if (!validation.valid) return { ...plan, applied: false };
+  if (validation.conflicts.length) {
+    return { ...plan, applied: false, code: 'conflict', error: 'Current FUB values no longer match the expected snapshot.' };
+  }
+  if (dryRun) return { ...plan, applied: false };
+  const response = await fubApiWithRetry('put', `/${resource}/${id}`, validation.resolvedValues);
+  return { ...plan, applied: true, result: response.data };
+}
+
+function valuesToClear(fields) {
+  return Object.fromEntries(fields.map(field => [field, null]));
+}
+
+function fieldChanges(current, updates) {
+  return Object.entries(updates).map(([field, proposed]) => ({
+    field,
+    current: current?.[field] ?? null,
+    proposed,
+    changed: JSON.stringify(current?.[field] ?? null) !== JSON.stringify(proposed)
+  }));
+}
+
+function recordConflicts(current, expected) {
+  if (!expected || typeof expected !== 'object' || Array.isArray(expected)) return [];
+  return Object.entries(expected).flatMap(([field, value]) => {
+    const actual = current?.[field] ?? null;
+    return JSON.stringify(actual) === JSON.stringify(value) ? [] : [{ field, expected: value, actual }];
+  });
+}
+
+function summarizeToolPolicies(tools) {
+  const summary = { total: tools.length, read: 0, write: 0, administrative: 0, destructive: 0, registeredSystem: 0 };
+  for (const tool of tools) {
+    const policy = getToolPolicy(tool.name);
+    summary[policy.access] += 1;
+    if (policy.registeredSystem) summary.registeredSystem += 1;
+  }
+  return summary;
+}
 
 // ---------------------------------------------------------------------------
 // Tool Handler
 // ---------------------------------------------------------------------------
 
+const CODEX_PLUGIN_TOOL_PREFIX = 'follow_up_boss.';
+
+/**
+ * Codex's plugin gateway qualifies upstream MCP tool names with the normalized
+ * server key (for example, `follow_up_boss.about`). Older/local MCP clients
+ * call the original unqualified names. Accept exactly this deployment's prefix
+ * while leaving every other name untouched.
+ */
+export function normalizeToolName(name) {
+  if (typeof name !== 'string') return name;
+  return name.startsWith(CODEX_PLUGIN_TOOL_PREFIX)
+    ? name.slice(CODEX_PLUGIN_TOOL_PREFIX.length)
+    : name;
+}
+
 export async function handleToolCall(name, rawArgs) {
+  name = normalizeToolName(name);
   // Safe Mode enforcement lives HERE, at the single built-in dispatch choke point,
   // so it protects every caller — including private overlays / forks that import
   // handleToolCall directly and never pass through createServer's request handler.
-  if (FUB_SAFE_MODE && isDeleteTool(name)) {
-    throw new Error('This tool is disabled in Safe Mode. To enable delete operations, set FUB_SAFE_MODE=false.');
+  const safeDryRun = ['clearPersonCustomFields', 'clearDealCustomFields'].includes(name) && rawArgs?.dryRun !== false;
+  if (FUB_SAFE_MODE && isHardDestructiveTool(name) && !safeDryRun) {
+    throw new Error('This destructive tool is disabled in Safe Mode. Set FUB_SAFE_MODE=false only for an explicitly authorized operation.');
   }
-  const args = stripMetaParams(rawArgs);
+  if (ADMIN_TOOL_NAMES.has(name) && !FUB_ALLOW_ADMIN_WRITES) {
+    throw new Error('This administrative tool is disabled. Set FUB_ALLOW_ADMIN_WRITES=true only after explicitly authorizing schema/account changes.');
+  }
+  if (SYSTEM_TOOL_NAMES.has(name)) requireSystemCreds(name);
   try {
+    if (rawArgs?.autoPaginate) return await autoPaginateList(name, rawArgs);
+    const args = shapeArgs(name, stripMetaParams(rawArgs || {}));
+    const result = await dispatchTool(name, args);
+    return LIST_TOOL_SPECS[name] ? markPartial(result, LIST_TOOL_SPECS[name].keys) : result;
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+const readRecord = async path => (await fubApi.get(path)).data;
+
+function reassignTo(name, args) {
+  const rule = REASSIGN_ON_DELETE[name];
+  if (args[rule.key] === undefined) {
+    throw new Error(`${name} needs ${rule.key}: ${rule.what}. Follow Up Boss will not delete it without one.`);
+  }
+  return { params: { [rule.key]: args[rule.key] } };
+}
+
+async function dispatchTool(name, args) {
     switch (name) {
 
     // ==================== META (about + help) ====================
@@ -2350,12 +3054,17 @@ export async function handleToolCall(name, rawArgs) {
           'chad778': 'OAuth + remote transport prototype (in fork chad778/followupboss-mcp-server)'
         },
         license: 'Elastic License 2.0 — see LICENSE file. Self-host free; commercial hosting/resale requires separate agreement.',
-        github: 'https://github.com/mindwear-capitian/followupboss-mcp-server'
+        github: 'https://github.com/mindwear-capitian/followupboss-mcp-server',
+        inventory: summarizeToolPolicies(activeTools),
+        safeMode: FUB_SAFE_MODE,
+        administrativeWritesEnabled: FUB_ALLOW_ADMIN_WRITES,
+        registeredSystemConfigured: FUB_SYSTEM_CONFIGURED
       };
     }
     case 'help': {
       return {
-        server: 'Follow Up Boss MCP Server v1.2.0',
+        server: `Follow Up Boss MCP Server v${VERSION}`,
+        tools: summarizeToolPolicies(activeTools),
         getting_started: 'Set FUB_API_KEY in your MCP host config (Claude Desktop, Claude Code, Cline, Cursor, etc.). Run `npm run setup` for an interactive wizard.',
         common_examples: [
           '"Show me my smart lists" → listSmartLists ({all: true} to include modern UI lists)',
@@ -2364,7 +3073,10 @@ export async function handleToolCall(name, rawArgs) {
           '"List my open tasks for today" → listTasks',
           '"Tag this contact as Hot Lead" → updatePerson + tag mgmt'
         ],
-        safe_mode: 'FUB_SAFE_MODE=true (default) disables all 23 delete tools. Set to false only if you really need delete operations.',
+        safe_mode: 'Safe Mode is on unless FUB_SAFE_MODE=false. It blocks delete/deactivate, ignore-unclaimed, tag removal, and explicit custom-field clearing tools.',
+        administrative_mode: 'Administrative schema/account writes require FUB_ALLOW_ADMIN_WRITES=true and appropriate FUB owner/admin permissions.',
+        registered_system: 'Restricted tools fail closed unless both FUB_SYSTEM and FUB_SYSTEM_KEY contain credentials issued legitimately by FUB for this system.',
+        text_messages: 'createTextMessage/logExternallySentTextMessage only log a message already sent by an external system. They never send SMS.',
         bug_reports: 'https://github.com/mindwear-capitian/followupboss-mcp-server/issues',
         feature_requests: 'PRs welcome. Or open an issue.',
         author: 'Ed Neuhaus, broker @ Neuhaus Realty Group, Austin TX. Contact: https://neuhausre.com/contact. Real estate referrals from licensed agents in any state are welcome.',
@@ -2388,7 +3100,7 @@ export async function handleToolCall(name, rawArgs) {
 
     // ==================== PEOPLE ====================
     case 'listPeople': {
-      const response = await fubApi.get('/people', { params: args });
+      const response = await fubApi.get('/people', { params: flattenPeopleCustomFilters(args) });
       return { people: response.data.people, _metadata: response.data._metadata };
     }
     case 'createPerson': {
@@ -2422,6 +3134,10 @@ export async function handleToolCall(name, rawArgs) {
     }
     case 'claimPerson': {
       const response = await fubApi.post('/people/claim', args);
+      return response.data;
+    }
+    case 'ignoreUnclaimed': {
+      const response = await fubApi.post('/people/ignoreUnclaimed', args);
       return response.data;
     }
 
@@ -2506,22 +3222,22 @@ export async function handleToolCall(name, rawArgs) {
     // ==================== CALLS ====================
     case 'listCalls': {
       const response = await fubApi.get('/calls', { params: args });
-      return { calls: response.data.calls, _metadata: response.data._metadata };
+      return { calls: (response.data.calls || []).map(redactRecordingUrl), _metadata: response.data._metadata };
     }
     case 'createCall': {
       const body = translateCallArgs(args);
       const response = await fubApi.post('/calls', body);
-      return response.data;
+      return redactRecordingUrl(response.data);
     }
     case 'getCall': {
       const response = await fubApi.get(`/calls/${args.id}`);
-      return response.data;
+      return redactRecordingUrl(response.data);
     }
     case 'updateCall': {
       const { id, ...rest } = args;
       const body = translateCallArgs(rest);
       const response = await fubApi.put(`/calls/${id}`, body);
-      return response.data;
+      return redactRecordingUrl(response.data);
     }
 
     // ==================== TEXT MESSAGES ====================
@@ -2529,8 +3245,8 @@ export async function handleToolCall(name, rawArgs) {
       const response = await fubApi.get('/textMessages', { params: args });
       return { textMessages: response.data.textMessages || response.data.textmessages, _metadata: response.data._metadata };
     }
-    case 'createTextMessage': {
-      requireSystemCreds('createTextMessage');
+    case 'createTextMessage':
+    case 'logExternallySentTextMessage': {
       const response = await fubApi.post('/textMessages', args);
       return response.data;
     }
@@ -2549,7 +3265,7 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deleteUser': {
-      await fubApi.delete(`/users/${args.id}`);
+      await fubApi.delete(`/users/${args.id}`, reassignTo('deleteUser', args));
       return { success: true, message: `User ${args.id} deleted` };
     }
 
@@ -2586,7 +3302,7 @@ export async function handleToolCall(name, rawArgs) {
     case 'listAutomations': {
       requireSystemCreds('listAutomations');
       const response = await fubApi.get('/automations', { params: args });
-      return { automations: response.data.automations, _metadata: response.data._metadata };
+      return { automations: responseCollection(response.data, LIST_TOOL_SPECS.listAutomations.keys), _metadata: response.data._metadata };
     }
     case 'getAutomation': {
       requireSystemCreds('getAutomation');
@@ -2629,7 +3345,8 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'updateTemplate': {
-      const { id, ...body } = args;
+      const { id, ...rest } = args;
+      const body = await completeUpdate(name, id, rest, readRecord);
       const response = await fubApi.put(`/templates/${id}`, body);
       return response.data;
     }
@@ -2656,7 +3373,8 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'updateTextMessageTemplate': {
-      const { id, ...body } = args;
+      const { id, ...rest } = args;
+      const body = await completeUpdate(name, id, rest, readRecord);
       const response = await fubApi.put(`/textMessageTemplates/${id}`, body);
       return response.data;
     }
@@ -2694,11 +3412,13 @@ export async function handleToolCall(name, rawArgs) {
 
     // ==================== CUSTOM FIELDS ====================
     case 'listCustomFields': {
-      const response = await fubApi.get('/customFields');
+      const response = await fubApi.get('/customFields', { params: args });
       return { customFields: response.data.customFields || response.data.customfields, _metadata: response.data._metadata };
     }
     case 'createCustomField': {
-      const response = await fubApi.post('/customFields', args);
+      const body = translatePersonCustomFieldDefinitionArgs(args);
+      if (!body.label) throw new Error('createCustomField requires label (or legacy name).');
+      const response = await fubApi.post('/customFields', body);
       return response.data;
     }
     case 'getCustomField': {
@@ -2706,7 +3426,9 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'updateCustomField': {
-      const { id, ...body } = args;
+      const { id, ...rest } = args;
+      const body = translatePersonCustomFieldDefinitionArgs(rest);
+      delete body.type;
       const response = await fubApi.put(`/customFields/${id}`, body);
       return response.data;
     }
@@ -2717,7 +3439,7 @@ export async function handleToolCall(name, rawArgs) {
 
     // ==================== STAGES ====================
     case 'listStages': {
-      const response = await fubApi.get('/stages');
+      const response = await fubApi.get('/stages', { params: args });
       return { stages: response.data.stages, _metadata: response.data._metadata };
     }
     case 'createStage': {
@@ -2734,7 +3456,7 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deleteStage': {
-      await fubApi.delete(`/stages/${args.id}`);
+      await fubApi.delete(`/stages/${args.id}`, reassignTo('deleteStage', args));
       return { success: true, message: `Stage ${args.id} deleted` };
     }
 
@@ -2744,7 +3466,8 @@ export async function handleToolCall(name, rawArgs) {
       return { tasks: response.data.tasks, _metadata: response.data._metadata };
     }
     case 'createTask': {
-      const response = await fubApi.post('/tasks', args);
+      const body = translateTaskArgs(args, { creating: true });
+      const response = await fubApi.post('/tasks', body);
       return response.data;
     }
     case 'getTask': {
@@ -2752,7 +3475,8 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'updateTask': {
-      const { id, ...body } = args;
+      const { id, ...rest } = args;
+      const body = translateTaskArgs(rest);
       const response = await fubApi.put(`/tasks/${id}`, body);
       return response.data;
     }
@@ -2767,8 +3491,9 @@ export async function handleToolCall(name, rawArgs) {
       return { appointments: response.data.appointments, _metadata: response.data._metadata };
     }
     case 'createAppointment': {
-      const body = translateAppointmentArgs(args);
-      const response = await fubApi.post('/appointments', body);
+      const { sendInvitation, ...rest } = args;
+      const body = translateAppointmentArgs(rest);
+      const response = await fubApi.post('/appointments', body, { params: sendInvitation !== undefined ? { sendInvitation } : {} });
       return response.data;
     }
     case 'getAppointment': {
@@ -2776,9 +3501,9 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'updateAppointment': {
-      const { id, ...rest } = args;
-      const body = translateAppointmentArgs(rest);
-      const response = await fubApi.put(`/appointments/${id}`, body);
+      const { id, sendInvitation, ...rest } = args;
+      const body = await completeUpdate(name, id, translateAppointmentArgs(rest), readRecord);
+      const response = await fubApi.put(`/appointments/${id}`, body, { params: sendInvitation !== undefined ? { sendInvitation } : {} });
       return response.data;
     }
     case 'deleteAppointment': {
@@ -2788,7 +3513,7 @@ export async function handleToolCall(name, rawArgs) {
 
     // ==================== APPOINTMENT TYPES ====================
     case 'listAppointmentTypes': {
-      const response = await fubApi.get('/appointmentTypes');
+      const response = await fubApi.get('/appointmentTypes', { params: args });
       return { appointmentTypes: response.data.appointmentTypes || response.data.appointmenttypes, _metadata: response.data._metadata };
     }
     case 'createAppointmentType': {
@@ -2805,13 +3530,13 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deleteAppointmentType': {
-      await fubApi.delete(`/appointmentTypes/${args.id}`);
+      await fubApi.delete(`/appointmentTypes/${args.id}`, reassignTo('deleteAppointmentType', args));
       return { success: true, message: `Appointment type ${args.id} deleted` };
     }
 
     // ==================== APPOINTMENT OUTCOMES ====================
     case 'listAppointmentOutcomes': {
-      const response = await fubApi.get('/appointmentOutcomes');
+      const response = await fubApi.get('/appointmentOutcomes', { params: args });
       return { appointmentOutcomes: response.data.appointmentOutcomes || response.data.appointmentoutcomes, _metadata: response.data._metadata };
     }
     case 'createAppointmentOutcome': {
@@ -2828,14 +3553,13 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deleteAppointmentOutcome': {
-      await fubApi.delete(`/appointmentOutcomes/${args.id}`);
+      await fubApi.delete(`/appointmentOutcomes/${args.id}`, reassignTo('deleteAppointmentOutcome', args));
       return { success: true, message: `Appointment outcome ${args.id} deleted` };
     }
 
     // ==================== WEBHOOKS ====================
     case 'listWebhooks': {
-      requireWebhookCreds();
-      const response = await fubApi.get('/webhooks');
+      const response = await fubApi.get('/webhooks', { params: args });
       return { webhooks: response.data.webhooks, _metadata: response.data._metadata };
     }
     case 'createWebhook': {
@@ -2865,7 +3589,7 @@ export async function handleToolCall(name, rawArgs) {
 
     // ==================== PIPELINES ====================
     case 'listPipelines': {
-      const response = await fubApi.get('/pipelines');
+      const response = await fubApi.get('/pipelines', { params: args });
       return { pipelines: response.data.pipelines, _metadata: response.data._metadata };
     }
     case 'createPipeline': {
@@ -2933,7 +3657,7 @@ export async function handleToolCall(name, rawArgs) {
 
     // ==================== DEAL CUSTOM FIELDS ====================
     case 'listDealCustomFields': {
-      const response = await fubApi.get('/dealCustomFields');
+      const response = await fubApi.get('/dealCustomFields', { params: args });
       return { dealCustomFields: response.data.dealCustomFields || response.data.dealcustomfields, _metadata: response.data._metadata };
     }
     case 'createDealCustomField': {
@@ -2948,6 +3672,7 @@ export async function handleToolCall(name, rawArgs) {
     case 'updateDealCustomField': {
       const { id, ...rest } = args;
       const body = translateDealCustomFieldArgs(rest);
+      delete body.type;
       const response = await fubApi.put(`/dealCustomFields/${id}`, body);
       return response.data;
     }
@@ -2958,7 +3683,7 @@ export async function handleToolCall(name, rawArgs) {
 
     // ==================== GROUPS ====================
     case 'listGroups': {
-      const response = await fubApi.get('/groups');
+      const response = await fubApi.get('/groups', { params: args });
       return { groups: response.data.groups, _metadata: response.data._metadata };
     }
     case 'listRoundRobinGroups': {
@@ -2974,7 +3699,8 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'updateGroup': {
-      const { id, ...body } = args;
+      const { id, ...rest } = args;
+      const body = await completeUpdate(name, id, rest, readRecord);
       const response = await fubApi.put(`/groups/${id}`, body);
       return response.data;
     }
@@ -2985,7 +3711,7 @@ export async function handleToolCall(name, rawArgs) {
 
     // ==================== TEAMS ====================
     case 'listTeams': {
-      const response = await fubApi.get('/teams');
+      const response = await fubApi.get('/teams', { params: args });
       return { teams: response.data.teams, _metadata: response.data._metadata };
     }
     case 'createTeam': {
@@ -3002,7 +3728,7 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deleteTeam': {
-      await fubApi.delete(`/teams/${args.id}`);
+      await fubApi.delete(`/teams/${args.id}`, { params: args.moveToTeamId !== undefined ? { moveToTeamId: args.moveToTeamId } : {} });
       return { success: true, message: `Team ${args.id} deleted` };
     }
 
@@ -3014,7 +3740,7 @@ export async function handleToolCall(name, rawArgs) {
 
     // ==================== PONDS ====================
     case 'listPonds': {
-      const response = await fubApi.get('/ponds');
+      const response = await fubApi.get('/ponds', { params: args });
       return { ponds: response.data.ponds, _metadata: response.data._metadata };
     }
     case 'createPond': {
@@ -3031,7 +3757,7 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deletePond': {
-      await fubApi.delete(`/ponds/${args.id}`);
+      await fubApi.delete(`/ponds/${args.id}`, reassignTo('deletePond', args));
       return { success: true, message: `Pond ${args.id} deleted` };
     }
 
@@ -3041,42 +3767,79 @@ export async function handleToolCall(name, rawArgs) {
       return { timeframes: response.data.timeframes, _metadata: response.data._metadata };
     }
 
+    // ==================== RATE LIMITS ====================
+    case 'getRateLimitUsage': {
+      const response = await fubApiWithRetry('get', '/rateLimit/usage');
+      return response.data;
+    }
+    case 'getRateLimitLimits': {
+      const response = await fubApiWithRetry('get', '/rateLimit/limits');
+      return response.data;
+    }
+
     // ==================== INBOX APPS ====================
-    // FUB inbox app endpoints — corrected paths per docs.followupboss.com/reference.
-    // Old "/inboxApps/addMessage" style was wrong (no such collection); FUB uses
-    // /inboxApps/messages, /inboxApps/notes, /inboxApps/conversations/:id, etc.
     case 'inboxAppAddMessage': {
-      const response = await fubApi.post('/inboxApps/messages', args);
+      const {
+        inboxAppId, conversationId, timestamp, externalConversationId, sentAt, ...rest
+      } = args;
+      const body = {
+        ...rest,
+        externalConversationId: externalConversationId || conversationId,
+        ...(sentAt || timestamp ? { sentAt: sentAt || timestamp } : {})
+      };
+      const response = await fubApi.post(`/inboxApps/${inboxAppId}/message`, body);
+      return response.data;
+    }
+    case 'inboxAppAddSystemConfirmationMessage': {
+      const { inboxAppId, ...body } = args;
+      const response = await fubApi.post(`/inboxApps/${inboxAppId}/systemMessage`, body);
       return response.data;
     }
     case 'inboxAppUpdateMessage': {
-      const { messageId, id, ...body } = args;
-      const mid = messageId || id;
-      const response = await fubApi.put(`/inboxApps/messages/${mid}`, body);
+      const { inboxAppId, messageId, message, ...rest } = args;
+      if (message !== undefined) {
+        throw new Error('FUB does not support editing Inbox App message content; update deliveryStatus or externalMessageId instead.');
+      }
+      const body = { ...rest, ...(messageId !== undefined && rest.id === undefined ? { id: messageId } : {}) };
+      const response = await fubApi.put(`/inboxApps/${inboxAppId}/message`, body);
       return response.data;
     }
     case 'inboxAppAddNote': {
-      const response = await fubApi.post('/inboxApps/notes', args);
+      const { inboxAppId, conversationId, externalConversationId, note, body, ...rest } = args;
+      const response = await fubApi.post(`/inboxApps/${inboxAppId}/note`, {
+        ...rest,
+        externalConversationId: externalConversationId || conversationId,
+        body: body || note
+      });
       return response.data;
     }
     case 'inboxAppUpdateConversation': {
-      const { conversationId, id, ...body } = args;
-      const cid = conversationId || id;
-      const response = await fubApi.put(`/inboxApps/conversations/${cid}`, body);
+      const { inboxAppId, conversationId, externalConversationId, status, ...rest } = args;
+      const body = {
+        ...rest,
+        ...(status !== undefined ? { archived: status === 'archived' } : {})
+      };
+      const cid = externalConversationId || conversationId;
+      const response = await fubApi.put(`/inboxApps/${inboxAppId}/conversations/${encodeURIComponent(cid)}`, body);
       return response.data;
     }
     case 'inboxAppGetParticipants': {
-      const response = await fubApi.get('/inboxApps/participants', { params: args });
+      const { inboxAppId, conversationId, externalConversationId } = args;
+      const cid = externalConversationId || conversationId;
+      const response = await fubApi.get(`/inboxApps/${inboxAppId}/conversations/${encodeURIComponent(cid)}/participants`);
       return response.data;
     }
     case 'inboxAppCreateParticipant': {
-      const response = await fubApi.post('/inboxApps/participants', args);
+      const { inboxAppId, conversationId, externalConversationId, ...body } = args;
+      const cid = externalConversationId || conversationId;
+      const response = await fubApi.post(`/inboxApps/${inboxAppId}/conversations/${encodeURIComponent(cid)}/participants`, body);
       return response.data;
     }
     case 'inboxAppDeleteParticipant': {
-      const { id, participantId } = args;
+      const { inboxAppId, conversationId, externalConversationId, id, participantId } = args;
+      const cid = externalConversationId || conversationId;
       const pid = id || participantId;
-      await fubApi.delete(`/inboxApps/participants/${pid}`);
+      await fubApi.delete(`/inboxApps/${inboxAppId}/conversations/${encodeURIComponent(cid)}/participants/${pid}`);
       return { success: true, message: `Participant ${pid} removed` };
     }
     case 'inboxAppInstall': {
@@ -3084,14 +3847,13 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'inboxAppDeactivate': {
-      // FUB deactivates by installation id, not a fixed /deactivate path.
-      const { id } = args;
-      if (!id) throw new Error('inboxAppDeactivate requires installation id');
-      await fubApi.delete(`/inboxApps/${id}`);
-      return { success: true, message: `Inbox app ${id} deactivated` };
+      const inboxAppId = args.inboxAppId || args.id;
+      if (!inboxAppId) throw new Error('inboxAppDeactivate requires inboxAppId (or legacy id).');
+      await fubApi.delete(`/inboxApps/${inboxAppId}`);
+      return { success: true, message: `Inbox app ${inboxAppId} deactivated` };
     }
     case 'listInboxAppInstallations': {
-      const response = await fubApi.get('/inboxApps');
+      const response = await fubApi.get(`/inboxApps/installedApps/${args.publishedInboxAppId}`);
       return response.data;
     }
 
@@ -3106,8 +3868,8 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deleteReaction': {
-      const { refType, refId } = args;
-      await fubApi.delete(`/reactions/${refType}/${refId}`);
+      const { refType, refId, emoji } = args;
+      await fubApi.delete(`/reactions/${refType}/${refId}`, { params: emoji !== undefined ? { emoji } : {} });
       return { success: true, message: 'Reaction deleted' };
     }
 
@@ -3130,62 +3892,148 @@ export async function handleToolCall(name, rawArgs) {
       return { success: true, message: `Tag "${args.tag}" removed`, removedTag: args.tag, remainingTags: newTags };
     }
     case 'getPersonByEmail': {
-      const response = await fubApiWithRetry('get', '/people', { params: { email: args.email, limit: 1 } });
+      const response = await fubApiWithRetry('get', '/people', { params: { email: args.email, limit: 100 } });
       const people = response.data.people || [];
       if (people.length === 0) {
         return { found: false, message: `No person found with email ${args.email}` };
+      }
+      if (people.length > 1) {
+        return {
+          found: true,
+          ambiguous: true,
+          message: `${people.length} contacts share this email address. Pick one by id before changing anything.`,
+          matches: people.map(({ id, name: fullName, stage, updated }) => ({ id, name: fullName, stage, updated })),
+          person: people[0]
+        };
       }
       return { found: true, person: people[0] };
     }
     case 'searchPeopleByTag': {
       const { tags, ...params } = args;
       const response = await fubApiWithRetry('get', '/people', { params: { tags, ...params } });
-      return { people: response.data.people, _metadata: response.data._metadata };
+      return markPartial({ people: response.data.people, _metadata: response.data._metadata }, ['people']);
     }
     case 'bulkUpdatePeople': {
-      const { ids, updates, mergeTags } = args;
-      const results = [];
-      const batchSize = 20;
-      for (let i = 0; i < ids.length; i++) {
-        try {
-          const params = mergeTags !== undefined ? { mergeTags } : {};
-          const response = await fubApiWithRetry('put', `/people/${ids[i]}`, updates, { params });
-          results.push({ id: ids[i], success: true });
-        } catch (error) {
-          results.push({ id: ids[i], success: false, error: error.response?.data?.errorMessage || error.message });
+      const { ids, updates, mergeTags, expectedUpdatedAtById = {}, concurrency, dryRun = true } = args;
+      const results = await runBounded(ids, async id => {
+        let current = null;
+        const expectedUpdated = expectedUpdatedAtById[String(id)] ?? expectedUpdatedAtById[id];
+        if (dryRun || expectedUpdated !== undefined) {
+          const read = await fubApiWithRetry('get', `/people/${id}`);
+          current = read.data?.person || read.data;
         }
-        // Throttle: pause every 20 requests to stay under 25 PUTs/10sec
-        if ((i + 1) % batchSize === 0 && i + 1 < ids.length) {
-          await new Promise(r => setTimeout(r, 11000));
+        if (expectedUpdated !== undefined) {
+          const actualUpdated = current?.updated || current?.updatedAt;
+          if (actualUpdated !== expectedUpdated) {
+            return { id, success: false, code: 'conflict', expectedUpdated, actualUpdated };
+          }
         }
-      }
+        if (dryRun) return { id, success: true, dryRun: true, changes: fieldChanges(current, updates) };
+        const params = mergeTags !== undefined ? { mergeTags } : {};
+        const response = await fubApiWithRetry('put', `/people/${id}`, updates, { params });
+        return { id, success: true, status: response.status, result: response.data };
+      }, { concurrency });
       const succeeded = results.filter(r => r.success).length;
-      return { total: ids.length, succeeded, failed: ids.length - succeeded, results };
+      return { dryRun, total: ids.length, succeeded, failed: ids.length - succeeded, results };
     }
     case 'listAvailableTags': {
-      const scanLimit = Math.min(args.limit || 500, 500);
-      const allTags = new Set();
-      let offset = 0;
-      const pageSize = 100;
-      while (offset < scanLimit) {
-        const response = await fubApiWithRetry('get', '/people', { params: { limit: pageSize, offset, fields: 'tags' } });
-        const people = response.data.people || [];
-        if (people.length === 0) break;
-        for (const person of people) {
-          if (person.tags) person.tags.forEach(t => allTags.add(t));
-        }
-        offset += pageSize;
+      const allTags = new Map();
+      const scan = await autoPaginateList('listPeople', { fields: 'id,tags', limit: 100, maxRecords: args.limit || 5000 });
+      for (const person of scan.people) {
+        for (const tag of person.tags || []) allTags.set(tag, (allTags.get(tag) || 0) + 1);
       }
-      const sorted = [...allTags].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
-      return { count: sorted.length, tags: sorted, contactsScanned: offset };
+      const sorted = [...allTags.keys()].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+      return {
+        count: sorted.length,
+        tags: sorted,
+        contactsPerTag: Object.fromEntries(sorted.map(tag => [tag, allTags.get(tag)])),
+        contactsScanned: scan.people.length,
+        complete: !scan._metadata.truncated
+      };
+    }
+    case 'getCapabilityStatus': {
+      const [identityResult, meResult] = await Promise.allSettled([
+        fubApiWithRetry('get', '/identity'),
+        fubApiWithRetry('get', '/me')
+      ]);
+      const identity = identityResult.status === 'fulfilled' ? identityResult.value.data : null;
+      const currentUser = meResult.status === 'fulfilled' ? meResult.value.data : null;
+      const user = currentUser?.user || currentUser;
+      const role = user?.role || user?.type || identity?.user?.role || null;
+      const ownerOrAdmin = Boolean(
+        user?.isOwner || user?.isAdmin || ['owner', 'admin', 'administrator'].includes(String(role || '').toLocaleLowerCase())
+      );
+      const tools = TOOL_DEFINITIONS.map(tool => {
+        const policy = getToolPolicy(tool.name);
+        const blockers = [];
+        if (policy.hardDestructive && FUB_SAFE_MODE) blockers.push('safe_mode');
+        if (policy.administrative && !FUB_ALLOW_ADMIN_WRITES) blockers.push('administrative_writes_disabled');
+        if (policy.administrative && role && !ownerOrAdmin) blockers.push('account_role');
+        if (policy.registeredSystem && !FUB_SYSTEM_CONFIGURED) blockers.push('registered_system_credentials_missing');
+        return { name: tool.name, access: policy.access, registeredSystem: policy.registeredSystem, usable: blockers.length === 0, blockers };
+      });
+      return {
+        server: { name: 'followupboss-mcp-server', version: VERSION, tools: summarizeToolPolicies(TOOL_DEFINITIONS) },
+        credentials: { apiKeyConfigured: true, registeredSystemConfigured: FUB_SYSTEM_CONFIGURED },
+        controls: { safeMode: FUB_SAFE_MODE, administrativeWritesEnabled: FUB_ALLOW_ADMIN_WRITES },
+        account: { role, ownerOrAdmin, identityAvailable: !!identity, currentUserAvailable: !!currentUser },
+        tools,
+        limitations: [
+          'Tool usability is a fail-closed preflight based on configuration and account role; FUB plan/feature availability may add further restrictions.',
+          'Registered-system status reports only whether both required environment variables are configured; it never exposes their values.',
+          'Text-message POST tools log externally sent messages and never send SMS.'
+        ]
+      };
+    }
+    case 'resolveCustomFieldNames': {
+      const fields = await fetchAllCustomFieldDefinitions(args.entityType);
+      return { entityType: args.entityType, definitionsInspected: fields.length, resolutions: resolveCustomFieldNames(fields, args.names) };
+    }
+    case 'validatePersonCustomFields': {
+      return { entityType: 'person', ...(await validateCustomFieldRequest('person', args)) };
+    }
+    case 'setPersonCustomFields': {
+      return await setCustomFieldValues('person', args);
+    }
+    case 'clearPersonCustomFields': {
+      return await setCustomFieldValues('person', { ...args, values: valuesToClear(args.fields) });
+    }
+    case 'validateDealCustomFields': {
+      return { entityType: 'deal', ...(await validateCustomFieldRequest('deal', args)) };
+    }
+    case 'setDealCustomFields': {
+      return await setCustomFieldValues('deal', args);
+    }
+    case 'clearDealCustomFields': {
+      return await setCustomFieldValues('deal', { ...args, values: valuesToClear(args.fields) });
+    }
+    case 'bulkUpdateDeals': {
+      const { items, concurrency, dryRun = true } = args;
+      const results = await runBounded(items, async item => {
+        const read = await fubApiWithRetry('get', `/deals/${item.id}`);
+        const current = read.data?.deal || read.data;
+        const conflicts = recordConflicts(current, item.expected);
+        if (conflicts.length) return { id: item.id, success: false, code: 'conflict', conflicts };
+
+        const customEntries = Object.entries(item.updates).filter(([key]) => key.startsWith('custom'));
+        if (customEntries.length) {
+          const validation = await validateCustomFieldRequest('deal', {
+            dealId: item.id,
+            values: Object.fromEntries(customEntries)
+          });
+          if (!validation.valid) return { id: item.id, success: false, code: 'validation_error', errors: validation.errors };
+        }
+        if (dryRun) return { id: item.id, success: true, dryRun: true, changes: fieldChanges(current, item.updates) };
+        const response = await fubApiWithRetry('put', `/deals/${item.id}`, translateDealArgs(item.updates));
+        return { id: item.id, success: true, status: response.status, result: response.data };
+      }, { concurrency });
+      const succeeded = results.filter(result => result.success).length;
+      return { dryRun, total: items.length, succeeded, failed: items.length - succeeded, results };
     }
 
     default:
-      return { error: `Unknown tool: ${name}` };
+      throw new Error(`Unknown tool: ${name}`);
     }
-  } catch (error) {
-    return handleApiError(error);
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -3195,12 +4043,12 @@ export async function handleToolCall(name, rawArgs) {
 // Single source of truth for "is this a destructive delete tool?" — used both to
 // filter the advertised tool surface and to enforce Safe Mode at dispatch time.
 export function isDeleteTool(name) {
-  const n = String(name).toLowerCase();
-  return n.startsWith('delete') || name === 'inboxAppDeleteParticipant' || name === 'deleteReaction';
+  return isHardDestructiveTool(name);
 }
 
+const SAFE_MODE_DRY_RUN_TOOLS = new Set(['clearPersonCustomFields', 'clearDealCustomFields']);
 export const activeTools = FUB_SAFE_MODE
-  ? TOOL_DEFINITIONS.filter(t => !isDeleteTool(t.name))
+  ? TOOL_DEFINITIONS.filter(t => !isDeleteTool(t.name) || SAFE_MODE_DRY_RUN_TOOLS.has(t.name))
   : TOOL_DEFINITIONS;
 
 /**
@@ -3237,11 +4085,13 @@ export function createServer(opts = {}) {
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const { name, arguments: args } = request.params;
+    const { name: requestedName, arguments: args } = request.params;
+    const name = normalizeToolName(requestedName);
     // Defense-in-depth: also block here before dispatch. handleToolCall enforces
     // the same rule for built-ins; this additionally guards the extraHandler path
     // and returns a clean structured error without invoking the dispatcher.
-    if (FUB_SAFE_MODE && isDeleteTool(name)) {
+    const safeDryRun = SAFE_MODE_DRY_RUN_TOOLS.has(name) && args?.dryRun !== false;
+    if (FUB_SAFE_MODE && isDeleteTool(name) && !safeDryRun) {
       return {
         content: [{ type: 'text', text: JSON.stringify({ error: 'This tool is disabled in Safe Mode. To enable delete operations, set FUB_SAFE_MODE=false.' }, null, 2) }],
         isError: true,
@@ -3256,6 +4106,7 @@ export function createServer(opts = {}) {
       }
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        ...(result && typeof result === 'object' && failedCalls.has(result) ? { isError: true } : {})
       };
     } catch (error) {
       const status = error.response?.status;
@@ -3263,9 +4114,7 @@ export function createServer(opts = {}) {
         || error.response?.data?.error?.errorMessage
         || error.message;
       const payload = { error: apiMsg, status };
-      if (status === 403) {
-        payload.hint = 'FUB returned 403 Forbidden. Common causes: (1) feature not enabled on your FUB plan, (2) your API key lacks scope for this resource, (3) action requires account owner permissions. Tools known to require elevated permissions: createTextMessage, listAutomations, createPersonAttachment, createDealAttachment, all webhook tools, and inbox app tools.';
-      }
+      if (status === 403) payload.hint = FORBIDDEN_HINT;
       if (error.response?.data) payload.details = error.response.data;
       return {
         content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
@@ -3312,17 +4161,51 @@ export async function startHttp(opts = {}) {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
   app.use(express.urlencoded({ extended: false }));
+  app.use('/oauth/authorize', signInLimit());
 
-  // In-memory OAuth state. Server restart invalidates everything (re-auth required).
-  const clients = new Map();       // client_id -> { client_secret, redirect_uris, created_at }
-  const authCodes = new Map();     // code       -> { client_id, redirect_uri, code_challenge, expires_at }
-  const accessTokens = new Map();  // token      -> { client_id, expires_at }
+  // OAuth clients + access tokens persist to disk so a server restart
+  // (redeploy, crash, host reboot) does not force every connected client to
+  // re-authenticate. authCodes stay in-memory -- 5-min TTL, losing one
+  // mid-flight just means retry the login, not worth the disk writes.
+  const OAUTH_STORE_PATH = process.env.MCP_OAUTH_STORE_PATH || resolve(__dirname, 'data/oauth-store.json');
+
+  function loadOAuthStore() {
+    try {
+      if (!existsSync(OAUTH_STORE_PATH)) return { clients: {}, accessTokens: {} };
+      const data = JSON.parse(readFileSync(OAUTH_STORE_PATH, 'utf8'));
+      return { clients: data.clients || {}, accessTokens: data.accessTokens || {} };
+    } catch (e) {
+      console.error(`OAuth store at ${OAUTH_STORE_PATH} unreadable, starting empty:`, e.message);
+      return { clients: {}, accessTokens: {} };
+    }
+  }
+
+  function saveOAuthStore() {
+    try {
+      mkdirSync(dirname(OAUTH_STORE_PATH), { recursive: true });
+      const tmpPath = `${OAUTH_STORE_PATH}.tmp`;
+      writeFileSync(tmpPath, JSON.stringify({
+        clients: Object.fromEntries(clients),
+        accessTokens: Object.fromEntries(accessTokens)
+      }));
+      renameSync(tmpPath, OAUTH_STORE_PATH);
+    } catch (e) {
+      console.error(`OAuth store save to ${OAUTH_STORE_PATH} failed:`, e.message);
+    }
+  }
+
+  const oauthStore = loadOAuthStore();
+  const clients = new Map(Object.entries(oauthStore.clients));       // client_id -> { redirect_uris, created_at }
+  const authCodes = new Map();     // code -> { client_id, redirect_uri, code_challenge, expires_at } (in-memory, short TTL)
+  const accessTokens = new Map(Object.entries(oauthStore.accessTokens));  // token -> { client_id, expires_at }
 
   // Periodic cleanup of expired state.
   setInterval(() => {
     const now = Date.now();
+    let accessTokensChanged = false;
     for (const [k, v] of authCodes) if (v.expires_at < now) authCodes.delete(k);
-    for (const [k, v] of accessTokens) if (v.expires_at < now) accessTokens.delete(k);
+    for (const [k, v] of accessTokens) if (v.expires_at < now) { accessTokens.delete(k); accessTokensChanged = true; }
+    if (accessTokensChanged) saveOAuthStore();
   }, 60 * 1000);
 
   function baseUrl(req) {
@@ -3351,6 +4234,7 @@ export async function startHttp(opts = {}) {
       tools: activeTools.length,
       safeMode: FUB_SAFE_MODE,
       authMode: AUTH_DISABLED ? 'none' : (OAUTH_ENABLED ? 'oauth2.1' : 'bearer'),
+      sessions: transports.size,
       ts: new Date().toISOString()
     });
   });
@@ -3393,6 +4277,7 @@ export async function startHttp(opts = {}) {
     const client_id = randomBytes(16).toString('hex');
     const now = Math.floor(Date.now() / 1000);
     clients.set(client_id, { redirect_uris, created_at: now });
+    saveOAuthStore();
     res.status(201).json({
       client_id,
       client_id_issued_at: now,
@@ -3502,6 +4387,7 @@ export async function startHttp(opts = {}) {
       client_id,
       expires_at: Date.now() + ACCESS_TOKEN_TTL_MS
     });
+    saveOAuthStore();
     res.json({
       access_token,
       token_type: 'Bearer',
@@ -3543,9 +4429,35 @@ export async function startHttp(opts = {}) {
   // The SDK's Server can only be connected to one transport at a time.
   const transports = new Map(); // sessionId -> transport
 
+  // Idle-session eviction. A client that abandons its session without sending
+  // an HTTP DELETE would otherwise leave its transport (and that session's
+  // per-session server instance) in the map for the life of the process, so
+  // resident memory grows with every abandoned session. Sessions hold MCP
+  // protocol state and tool registrations only — never CRM data — so closing
+  // an idle one is safe: the client transparently re-initializes on its next
+  // request. transport.close() fires onclose, which also deletes the map
+  // entry; the explicit delete here just makes the sweep idempotent.
+  const SESSION_IDLE_MS = Number(process.env.MCP_SESSION_IDLE_MS) || 30 * 60 * 1000;
+  const SWEEP_MS = Math.min(5 * 60 * 1000, SESSION_IDLE_MS);
+  const sweeper = setInterval(() => {
+    const cutoff = Date.now() - SESSION_IDLE_MS;
+    for (const [id, t] of transports) {
+      if ((t.lastSeen || 0) < cutoff) {
+        transports.delete(id);
+        try { t.close(); } catch { /* already closed */ }
+      }
+    }
+  }, SWEEP_MS);
+  sweeper.unref();
+
   app.post('/mcp', requireAuth, async (req, res) => {
     const sessionId = req.headers['mcp-session-id'];
     let transport = sessionId ? transports.get(sessionId) : undefined;
+    const starting = [].concat(req.body ?? []).some(message => message?.method === 'initialize');
+    if (!transport && sessionId && !starting) {
+      // The server restarted or the session went idle. 404 is how MCP tells the client to start a new one by itself.
+      return res.status(404).json({ jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null });
+    }
     if (!transport) {
       const mcpServer = createServer(opts);
       transport = new StreamableHTTPServerTransport({
@@ -3557,6 +4469,7 @@ export async function startHttp(opts = {}) {
       };
       await mcpServer.connect(transport);
     }
+    transport.lastSeen = Date.now();
     try {
       await transport.handleRequest(req, res, req.body);
     } catch (e) {
@@ -3569,6 +4482,7 @@ export async function startHttp(opts = {}) {
     const sessionId = req.headers['mcp-session-id'];
     const transport = sessionId ? transports.get(sessionId) : undefined;
     if (!transport) return res.status(400).json({ error: 'invalid_session' });
+    transport.lastSeen = Date.now();
     try {
       await transport.handleRequest(req, res);
     } catch (e) {
@@ -3580,6 +4494,7 @@ export async function startHttp(opts = {}) {
     const sessionId = req.headers['mcp-session-id'];
     const transport = sessionId ? transports.get(sessionId) : undefined;
     if (!transport) return res.status(400).json({ error: 'invalid_session' });
+    transport.lastSeen = Date.now();
     try {
       await transport.handleRequest(req, res);
     } catch (e) {

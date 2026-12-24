@@ -2,6 +2,257 @@
 
 All notable changes to this project will be documented in this file.
 
+## v1.6.2 (2026-12-23)
+
+### Fixed
+
+- `deleteStage`, `deletePond`, `deleteUser`, `deleteAppointmentType` and `deleteAppointmentOutcome` now pass on where
+  the records go, which FUB requires. Without it they stop with a plain message instead of a failed call.
+  `deleteTeam` can move its members first, and `deleteReaction` can name the emoji.
+- `listAutomations` returns the automations. FUB names that list `automationsnew`.
+- Field names FUB really accepts: `users` on groups, `message` on text templates, `mergePersonId` on `mergeTemplate`,
+  `emEvents` on `createEmEvent`, `body` on `createReaction`. The older names still work and are translated.
+- Tool descriptions list the fields that were missing, such as pipeline `stages`, pond `userId` and `userIds`, team
+  `userIds`, group `distribution`, and `closedStage` (sent as false when left out).
+- `updateTemplate`, `updateTextMessageTemplate`, `updateGroup` and `updateAppointment` read the current record and fill
+  in what FUB insists on, so one field can be changed by itself.
+- A failed FUB call is marked as an error, with the hint for "permission denied". It used to look like a normal result.
+- Setup lists (stages, groups, custom fields and so on) return up to 100 rows, not 10. Any list that is only part of
+  what is there says so. `listDeals` can page.
+- Auto-paging follows FUB's `next` marker past 2,000 rows, and `truncated` is true only when something was left out.
+- `listAvailableTags` checks every contact, not the first 500, and counts contacts per tag.
+- `getPersonByEmail` says when several contacts share the address.
+- Every call waits and tries again when FUB is busy, and gives up after 30 seconds without an answer.
+
+### Security
+
+- Wrong passwords on the public sign-in page are limited to 8 per address and 60 in total every 15 minutes.
+- Dependencies updated to versions without known vulnerabilities.
+
+## v1.6.1 — 2026-09-01
+
+### Fixed
+
+- Added compatibility dispatch for tool names qualified by the current Codex
+  plugin gateway, such as `follow_up_boss.about`.
+- Preserved all 174 original tool names for existing local and direct MCP
+  clients; the qualified form is accepted only as a call-time alias and is not
+  advertised as a duplicate tool.
+- Added offline regression coverage for qualified, unqualified, and unrelated
+  namespace forms.
+
+## v1.6.0 — 2026-09-01
+
+### Fixed
+
+- Reconciled the runtime, package, manifest, MCP handshake, `about`, `help`, and
+  health versions at 1.6.0. Runtime responses now derive from `package.json`.
+- Corrected MCP `readOnlyHint`, `destructiveHint`, `idempotentHint`, and
+  `openWorldHint` annotations from a centralized policy.
+- Replaced unsupported `listDeals` filters with the official `pipelineId`,
+  `userId`, `personId`, `status`, `includeDeleted`, and `includeArchived` set.
+- Corrected tasks (person association, assignment, completion, due date/time,
+  and reminders), appointments (invitees, invitation query, and date filters),
+  calls, notes, contact stages, pipelines, text-message logging, and person/deal
+  custom-field definition schemas.
+- Corrected every Inbox App method/path and its published-app/conversation
+  identifiers. The prior collection-style message, note, conversation, and
+  participant paths did not exist in the official API.
+- Added pagination controls and bounded auto-pagination to list operations that
+  use the official offset/limit model, including account-specific `custom*`
+  people filters.
+- Preserved OAuth dynamic registrations and access tokens through supported
+  HTTP-service restarts via `MCP_OAUTH_STORE_PATH`.
+
+### Added
+
+- Official operations `ignoreUnclaimed`,
+  `inboxAppAddSystemConfirmationMessage`, `getRateLimitUsage`, and
+  `getRateLimitLimits`.
+- `getCapabilityStatus`, including per-tool blockers for Safe Mode,
+  administrative writes, account role, and registered-system credentials.
+- Dynamic-field tools to resolve, validate, dry-run, set, change, and clear
+  person/deal custom values with label-to-API-name resolution, type validation,
+  conflict detection, and null clearing.
+- Rate-aware `bulkUpdateDeals` and upgraded `bulkUpdatePeople` with bounded
+  concurrency, bounded retries, dry-run defaults, conflict checks, and per-item
+  outcomes.
+- Generated `docs/tool-inventory.json` and
+  `docs/FUB-API-MCP-COVERAGE.md`. The generator currently verifies 156/156
+  official FUB operations and 174 unique MCP tool registrations.
+- Offline tests for tool registration, policies, official schemas, dynamic
+  custom fields, pagination, retries, conflicts, partial failures, and corrected
+  Inbox App wire paths.
+
+### Restricted
+
+- The 38 registered-system tools fail before network dispatch unless both
+  legitimate `FUB_SYSTEM` and `FUB_SYSTEM_KEY` values are configured.
+- The 33 administrative/schema tools require
+  `FUB_ALLOW_ADMIN_WRITES=true` in addition to the necessary FUB account role.
+- Safe Mode remains on by default and advertises 148 tools. The two custom-field
+  clear tools remain visible only because they default to non-writing previews;
+  `dryRun=false` is blocked while Safe Mode is on.
+
+### Renamed and deprecated
+
+- Added `logExternallySentTextMessage` as the truthful name for
+  `POST /textMessages`. `createTextMessage` remains as a compatibility alias but
+  is deprecated because the FUB API records an SMS sent elsewhere; it never
+  sends an SMS.
+- Legacy appointment, task, custom-field, and Inbox App parameter aliases remain
+  accepted and are normalized before dispatch. New integrations should use the
+  official names documented in the tool schemas.
+
+### Upstream
+
+- Selectively merged current upstream through commit
+  `901fb95a9ef068a8d284d174ddb35bebf830fecf` (`v1.5.2-1-g901fb95`) while
+  preserving the existing deployment configuration and local `install-mac.sh`.
+
+## v1.5.2 — 2026-08-21
+
+### Fixed
+
+- **HTTP-mode server memory grew over time because idle sessions were never
+  evicted.** Scope: server RAM usage only. Each HTTP client session gets its
+  own transport and server instance, held in an in-memory map. The entry was
+  removed only when the client sent an explicit HTTP DELETE — but common MCP
+  clients (Claude Desktop, Claude.ai) abandon sessions on reconnect instead of
+  closing them, so abandoned entries accumulated until process restart.
+  Sessions now expire after 30 minutes of inactivity (tunable via
+  `MCP_SESSION_IDLE_MS`); an expired client transparently re-initializes on
+  its next request. To be explicit about what this is and is not: session
+  objects hold MCP protocol state and tool registrations only. They contain no
+  Follow Up Boss data, no credentials, and nothing user-supplied. No data was
+  exposed, logged, or retained — this fix is resource management (unbounded
+  RAM growth in long-running HTTP deployments), not a data or privacy issue.
+  stdio mode was never affected.
+
+### Added
+
+- `/health` now reports `sessions` (live HTTP session count) so operators can
+  monitor session churn directly instead of inferring it from memory usage.
+
+## v1.5.1 — 2026-08-15
+
+### Fixed
+
+- **Custom fields are now documented on person tools** (closes #10). The FUB API
+  has always accepted custom fields as top-level keys prefixed with `custom`
+  (e.g. `customClosingDate`) on person create/update, and the server always
+  passed them through — but the tool descriptions never said so, so AI clients
+  reported that custom fields could not be imported. `createPerson`,
+  `updatePerson`, `bulkUpdatePeople`, and `getPerson` now spell out how to read,
+  write, and clear custom fields.
+- **`listCustomFields` and `listDealCustomFields` were capped at 10 results.**
+  Neither passed pagination parameters to the API, so accounts with more than
+  10 custom fields could never see the full list. Both now accept `limit` and
+  `offset` (pass `limit=100` to fetch all).
+
+## v1.5.0 — 2026-08-13
+
+### Added
+
+- MCPB desktop bundle for one-click install into Claude Desktop, published as a
+  GitHub release asset and listed on the official MCP Registry as
+  `com.neuhausre/followupboss`.
+
+## v1.4.5 — 2026-07-31
+
+### Changed (packaging)
+
+- **Added a `files` allowlist to `package.json`.** Installs previously shipped
+  everything not gitignored — `test.js`, `test-e2e.js`, `test-fixes.js`,
+  `tests/`, `AUDIT_REPORT.md`, `SECURITY.md`, `CONTRIBUTING.md` — none of which
+  run at runtime. Installed packages now carry only `index.js`, `setup.js`,
+  `README.md`, `LICENSE`, `NOTICE`, and `CHANGELOG.md`.
+- Smaller installs, and the shipped tree now matches what actually executes.
+
+**Cloning from GitHub is unaffected.** `git clone` still gets the full repo
+including every test, and `npm test` works exactly as before. This only changes
+what a packaged install contains.
+
+No code changes. `index.js` is byte-identical to v1.4.3.
+
+## v1.4.4 — 2026-07-30
+
+### Changed (docs / licensing)
+
+- **Contributor license grant added to `CONTRIBUTING.md`.** The old wording was
+  inbound=outbound: contributions came in under ELv2, the same license the repo
+  ships under. That is fine for a permissive license and wrong for a restricted
+  one — ELv2 bars offering the software as a hosted or managed service, so
+  contributed code carried that restriction into the project itself, and donated
+  lines could block the maintainer from running a hosted version.
+- Contributors now keep their copyright and grant the maintainer a perpetual,
+  irrevocable, royalty-free license covering commercial and hosted-service use.
+  Contributions are still published publicly under ELv2.
+- **Self-hosting is unchanged: free, unrestricted, all 160 tools.** This affects
+  contributors only, and only from this release forward.
+- **New `.github/pull_request_template.md`** with sanity-check items and an
+  agreement checkbox, so the grant is acknowledged per PR instead of buried in
+  CONTRIBUTING.
+
+No code changes. `index.js` is byte-identical to v1.4.3.
+
+## v1.4.3 — 2026-07-24
+
+### Fixed (test-only)
+
+- **`npm test` no longer reports a pass on an invalid API key** (PR #4, thanks
+  @drew778) — the read-only check accepted any non-empty object, including FUB's
+  401 error payload. Follow-up: the identity-field check now also accepts the
+  `{ account: { id, domain, owner } }` response shape, which real accounts
+  return and which the PR's stricter check missed.
+
+## v1.4.2 — 2026-07-24
+
+### Changed
+
+- **`recordingUrl` now explains itself instead of teasing.** FUB masks call
+  recording URLs at the API level for every integration (`* Recording URL is
+  hidden for privacy reasons *`) and has confirmed they will never be exposed
+  through the API. That mystery string kept generating "can you unhide it?"
+  support questions (issue #2). The call tools (`listCalls`, `getCall`,
+  `createCall`, `updateCall`) now replace any masked value with a note that
+  states the reality and points to the README.
+- **`recordingUrl` removed from `createCall`/`updateCall` inputs.** Verified
+  live: a URL written to a call comes back masked -- writing the field is a
+  black hole. Legacy callers that still send it are silently tolerated
+  (`translateCallArgs` drops it) instead of erroring.
+- README: new FAQ entry "Where are the call recording URLs?"
+
+## v1.4.1 — 2026-07-18
+
+### Fixed (bug)
+
+- **OAuth client registrations and access tokens no longer die on every
+  restart.** `clients` and `accessTokens` were plain in-memory `Map`s in
+  `startHttp()` -- any process restart (redeploy, crash, host reboot) wiped
+  them, so every previously-authorized Claude.ai/Claude Code connection broke
+  with `Invalid client_id` or `401 unauthorized` on its next request, and
+  had to redo the full DCR + PKCE + password flow. This hit real self-hosted
+  OAuth deployments repeatedly -- three routine redeploys in nine days each
+  silently logged out every connected client.
+
+  Both Maps now persist to a JSON file on disk (plain `fs`, no new
+  dependency), reloaded on boot and rewritten on client registration, token
+  issuance, and expired-token cleanup. `authCodes` (5-minute TTL) intentionally
+  stays in-memory -- losing one mid-flight just means retry the login page,
+  not worth a disk write per auth attempt.
+
+  New optional env var `MCP_OAUTH_STORE_PATH` (default
+  `./data/oauth-store.json`) controls the store location -- **mount a
+  persistent volume at this path in Docker/Railway/Fly deployments**, or the
+  fix does nothing for you (the file dies with the container same as before).
+
+  Added `tests/http-integration.sh` Section 3: registers a client, kills the
+  server process, restarts it against the same store path, and confirms the
+  old client_id and access_token both still work with zero re-registration.
+  Confirmed this section fails against the pre-fix code (`Invalid client_id`,
+  `401 unauthorized`) and passes after.
+
 ## v1.4.0 — 2026-07-10
 
 ### Security

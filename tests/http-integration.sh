@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Bet-your-life HTTP integration tests for v1.3.0.
-# Tests both bearer auth and full OAuth 2.1 flow against real FUB account.
-# Only READ-ONLY operations + one notes create+delete roundtrip.
+# HTTP/OAuth integration tests.
+# Tests bearer auth, OAuth 2.1, persistence, and READ-ONLY FUB operations.
+# This script never creates, updates, or deletes a live FUB record.
 #
 # Required env: FUB_API_KEY
 # Optional env: TEST_HOST (default: localhost), TEST_PORT (default: 3999)
@@ -59,16 +59,16 @@ else
   bad "initialize: $(echo "$INIT_RESP" | head -c 200)"
 fi
 
-# 1.5 tools/list returns 137 (safe mode)
+# 1.5 tools/list returns the generated Safe Mode surface
 TOOLS_RESP=$(curl -s -X POST "$BASE/mcp" \
   -H "Authorization: Bearer $BEARER" -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" -H "Mcp-Session-Id: $SESSION" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
 TOOL_COUNT=$(echo "$TOOLS_RESP" | grep -oE '"name":"[a-zA-Z]+"' | wc -l | tr -d ' ')
-if [ "$TOOL_COUNT" = "137" ]; then
-  ok "tools/list returned 137 tools (safe mode)"
+if [ "$TOOL_COUNT" = "148" ]; then
+  ok "tools/list returned 148 tools (safe mode)"
 else
-  bad "tools/list: expected 137, got $TOOL_COUNT"
+  bad "tools/list: expected 148, got $TOOL_COUNT"
 fi
 
 # 1.6 Call several read-only tools — coverage across domains
@@ -112,43 +112,7 @@ else
   bad "SAFE MODE: $(echo "$RESP" | head -c 200)"
 fi
 
-# 1.8 Notes roundtrip — write to FUB and clean up
-# Note: SSE responses wrap FUB JSON in an escaped string. Parse the ESCAPED inner
-# id (\"id\": N) — NOT the outer JSON-RPC envelope id.
-PEOPLE_RESP=$(curl -s -X POST "$BASE/mcp" \
-  -H "Authorization: Bearer $BEARER" -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" -H "Mcp-Session-Id: $SESSION" \
-  -d '{"jsonrpc":"2.0","id":100,"method":"tools/call","params":{"name":"listPeople","arguments":{"limit":1}}}')
-TEST_PID=$(echo "$PEOPLE_RESP" | grep -oE '\\"id\\": *[0-9]+' | head -1 | grep -oE '[0-9]+')
-if [ -z "$TEST_PID" ]; then bad "could not parse test person id from listPeople"; TEST_PID=0; fi
-
-NOTE_RESP=$(curl -s -X POST "$BASE/mcp" \
-  -H "Authorization: Bearer $BEARER" -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" -H "Mcp-Session-Id: $SESSION" \
-  -d "{\"jsonrpc\":\"2.0\",\"id\":101,\"method\":\"tools/call\",\"params\":{\"name\":\"createNote\",\"arguments\":{\"personId\":$TEST_PID,\"body\":\"HTTP INTEGRATION TEST $(date +%s) (auto-delete)\"}}}")
-# Extract real FUB note id from escaped inner content
-NOTE_ID=$(echo "$NOTE_RESP" | grep -oE '\\"id\\": *[0-9]+' | head -1 | grep -oE '[0-9]+')
-if [ -n "$NOTE_ID" ]; then
-  ok "createNote over HTTP wrote note id=$NOTE_ID on person $TEST_PID"
-  # Verify by reading back via FUB API
-  VERIFY=$(curl -s -u "$FUB_API_KEY:" "https://api.followupboss.com/v1/notes/$NOTE_ID")
-  if echo "$VERIFY" | grep -q "HTTP INTEGRATION TEST"; then
-    ok "verified note $NOTE_ID exists in FUB with correct body"
-  else
-    bad "verification: $(echo "$VERIFY" | head -c 200)"
-  fi
-  # Clean up
-  CLEAN_HTTP=$(curl -s -o /dev/null -w '%{http_code}' -u "$FUB_API_KEY:" -X DELETE "https://api.followupboss.com/v1/notes/$NOTE_ID")
-  if [ "$CLEAN_HTTP" = "200" ] || [ "$CLEAN_HTTP" = "204" ]; then
-    ok "cleanup DELETE note $NOTE_ID via FUB API succeeded (HTTP $CLEAN_HTTP)"
-  else
-    bad "cleanup: HTTP $CLEAN_HTTP (manually delete note $NOTE_ID in FUB)"
-  fi
-else
-  bad "createNote: $(echo "$NOTE_RESP" | head -c 300)"
-fi
-
-# 1.9 Concurrent sessions — open 2 more, verify they don't interfere
+# 1.8 Concurrent sessions — open 2 more, verify they don't interfere
 SESSION2_HDRS=$(curl -s -X POST "$BASE/mcp" \
   -H "Authorization: Bearer $BEARER" -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" -D - \
@@ -323,6 +287,70 @@ fi
 # Kill OAuth server
 kill $SERVER_PID 2>/dev/null
 wait 2>/dev/null
+
+# --- Section 3: OAuth state survives a server restart ----------------------
+# Regression test for: in-memory client/token registry wiped on every
+# redeploy, forcing every connected client to re-auth (Invalid client_id).
+echo
+echo "===== Section 3: OAuth persistence across restart ====="
+STORE_PATH="/tmp/oauth-store-test-$(date +%s).json"
+rm -f "$STORE_PATH"
+AUTH_PASSWORD="test-pass-restart-$(date +%s)"
+
+MCP_TRANSPORT=http PORT=$PORT MCP_AUTH_PASSWORD="$AUTH_PASSWORD" MCP_OAUTH_STORE_PATH="$STORE_PATH" FUB_API_KEY="$FUB_API_KEY" FUB_SAFE_MODE=true node index.js > /tmp/mcp-restart-1.log 2>&1 &
+SERVER_PID=$!
+sleep 2
+
+# 3.1 Register a client, run full flow to get an access token
+REG_RESP=$(curl -s -X POST "$BASE/oauth/register" -H "Content-Type: application/json" -d '{"redirect_uris":["http://localhost:9999/callback"],"client_name":"restart-test"}')
+CLIENT_ID=$(echo "$REG_RESP" | grep -oE '"client_id":"[a-f0-9]+"' | head -1 | sed 's/.*:"//;s/"$//')
+[ -n "$CLIENT_ID" ] && ok "pre-restart: registered client_id=${CLIENT_ID:0:8}..." || bad "pre-restart register: $REG_RESP"
+
+VERIFIER=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))")
+CHALLENGE=$(node -e "console.log(require('crypto').createHash('sha256').update('$VERIFIER').digest('base64url'))")
+
+REDIR_URL=$(curl -s -o /dev/null -w '%{redirect_url}' -X POST "$BASE/oauth/authorize" -d "client_id=$CLIENT_ID&redirect_uri=http://localhost:9999/callback&state=xyz&code_challenge=$CHALLENGE&password=$AUTH_PASSWORD")
+CODE=$(echo "$REDIR_URL" | grep -oE 'code=[a-f0-9]+' | sed 's/code=//')
+[ -n "$CODE" ] && ok "pre-restart: got auth code" || bad "pre-restart authorize: $REDIR_URL"
+
+TOKEN_RESP=$(curl -s -X POST "$BASE/oauth/token" -H "Content-Type: application/x-www-form-urlencoded" -d "grant_type=authorization_code&code=$CODE&redirect_uri=http://localhost:9999/callback&client_id=$CLIENT_ID&code_verifier=$VERIFIER")
+ACCESS_TOKEN=$(echo "$TOKEN_RESP" | grep -oE '"access_token":"[a-f0-9]+"' | sed 's/.*:"//;s/"$//')
+[ -n "$ACCESS_TOKEN" ] && ok "pre-restart: got access_token" || bad "pre-restart token: $TOKEN_RESP"
+
+[ -f "$STORE_PATH" ] && ok "store file written to disk at $STORE_PATH" || bad "store file missing after register+token"
+
+# 3.2 Kill the process -- simulates a redeploy/crash/reboot
+kill $SERVER_PID 2>/dev/null
+wait 2>/dev/null
+sleep 1
+
+# 3.3 Start a brand-new process, same store path, NO re-registration
+MCP_TRANSPORT=http PORT=$PORT MCP_AUTH_PASSWORD="$AUTH_PASSWORD" MCP_OAUTH_STORE_PATH="$STORE_PATH" FUB_API_KEY="$FUB_API_KEY" FUB_SAFE_MODE=true node index.js > /tmp/mcp-restart-2.log 2>&1 &
+SERVER_PID=$!
+sleep 2
+
+# 3.4 Old client_id must still be recognized (this is the bug we're fixing --
+# used to fail with 400 'Invalid client_id' here)
+AUTHZ_URL="$BASE/oauth/authorize?client_id=$CLIENT_ID&redirect_uri=http%3A%2F%2Flocalhost%3A9999%2Fcallback&state=xyz&code_challenge=$CHALLENGE&code_challenge_method=S256&response_type=code"
+FORM=$(curl -s "$AUTHZ_URL")
+if echo "$FORM" | grep -q "Follow Up Boss MCP Authorization" && ! echo "$FORM" | grep -qi "Invalid client_id"; then
+  ok "post-restart: old client_id still recognized (no re-registration needed)"
+else
+  bad "post-restart authorize: $(echo "$FORM" | head -c 200)"
+fi
+
+# 3.5 Old access_token (issued before restart) must still authenticate /mcp
+INIT_RESP=$(curl -s -X POST "$BASE/mcp" -H "Authorization: Bearer $ACCESS_TOKEN" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"restart-test","version":"1"}}}')
+if echo "$INIT_RESP" | grep -q '"serverInfo"'; then
+  ok "post-restart: pre-restart access_token still authenticates /mcp"
+else
+  bad "post-restart token auth: $(echo "$INIT_RESP" | head -c 200)"
+fi
+
+# Cleanup
+kill $SERVER_PID 2>/dev/null
+wait 2>/dev/null
+rm -f "$STORE_PATH" "${STORE_PATH}.tmp"
 
 # --- Summary --------------------------------------------------------------
 echo
