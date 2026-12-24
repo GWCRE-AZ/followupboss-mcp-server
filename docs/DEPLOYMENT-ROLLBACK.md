@@ -58,7 +58,7 @@ Read-only deployment smoke tests:
 - MCP initialize and `tools/list`
 - `about`, `help`, and `getCapabilityStatus`
 - a harmless FUB read such as `listStages`
-- web `/health` returns version 1.6.1 and 174 tools for the current
+- web `/health` returns version 1.6.2 and 174 tools for the current
   `FUB_SAFE_MODE=false` deployment (148 when Safe Mode is on)
 - unauthenticated web `/mcp` returns the OAuth bearer challenge
 - both OAuth discovery documents return HTTP 200

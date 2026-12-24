@@ -1,6 +1,6 @@
 {
   "name": "followupboss-mcp-server",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Follow Up Boss CRM MCP with generated official-API coverage, safe capability gates, and dynamic custom-field workflows",
   "type": "module",
   "files": [
@@ -17,7 +17,7 @@
     "start": "node index.js",
     "setup": "node setup.js",
     "test": "node test.js",
-    "test:offline": "node tests/safe-mode.mjs && node tests/import-overlay.mjs && node tests/registry-policy.mjs && node tests/mock-api.mjs",
+    "test:offline": "node tests/safe-mode.mjs && node tests/import-overlay.mjs && node tests/registry-policy.mjs && node tests/mock-api.mjs && node tests/request-shape.mjs && node tests/sign-in-limit.mjs",
     "smoke:read-only": "node tests/stdio-read-only-smoke.mjs",
     "coverage": "node scripts/generate-coverage.mjs",
     "coverage:refresh": "node scripts/generate-coverage.mjs --refresh"

@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "followupboss-mcp-server",
   "display_name": "Follow Up Boss",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Talk to Follow Up Boss through 174 generated, policy-annotated MCP tools.",
   "long_description": "A Model Context Protocol server for the Follow Up Boss CRM, built by a working Austin real estate broker.\n\nThe implementation exposes 174 unique tools and generates its inventory and 156-operation official API coverage matrix from code. It includes people, deals, dynamic custom fields, tasks, appointments, calls, text-message logging, notes, pipelines, stages, smart lists, templates, webhooks, Inbox Apps, and rate-limit diagnostics.\n\n**You supply your own Follow Up Boss API key.** It is stored by the MCP host and passed to the server at runtime.\n\n**Safe Mode is on by default**, leaving 148 tools advertised and blocking hard-destructive actions. Administrative schema/account writes require a separate explicit opt-in.\n\nEndpoints marked \"Restricted — Registered Systems Only\" fail closed unless both legitimate FUB system credentials are configured. Text-message POST logs an externally sent SMS; it does not send one.",
   "author": {

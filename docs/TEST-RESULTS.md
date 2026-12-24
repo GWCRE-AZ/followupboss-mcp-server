@@ -1,6 +1,6 @@
-# Test Results — FUB MCP 1.6.1
+# Test Results: FUB MCP 1.6.2
 
-Date: 2026-09-01
+Date: 2026-12-23
 
 No test in this release creates, updates, ignores, logs, installs, deactivates, or deletes a
 live Follow Up Boss record. Mutation behavior is exercised only against sanitized local
@@ -19,6 +19,9 @@ Command: `npm run test:offline`
 - Mock API: passed; 28 sanitized requests verified canonical payloads and paths for dynamic
   custom fields, tasks, appointments, deal filters, official missing operations, Inbox
   Apps, rate limits, retries, bounded concurrency, conflicts, and partial results.
+- Request shape: passed; a local stand-in refuses unknown or missing fields the way FUB does. Covers the deletes that
+  move records, renamed fields, one-field updates, paging past 2,000 rows, tag counts, retries and error marking.
+- Sign-in limit: passed; wrong passwords lock one address, then everyone, and the lock ends by itself.
 
 ## Generated coverage
 

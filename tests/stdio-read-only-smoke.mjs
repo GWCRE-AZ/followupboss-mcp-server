@@ -23,7 +23,7 @@ const client = new Client({ name: 'fub-mcp-read-only-smoke', version: '1.0.0' })
 
 try {
   await client.connect(transport);
-  assert.equal(client.getServerVersion()?.version, '1.6.1', 'server handshake must report 1.6.1');
+  assert.equal(client.getServerVersion()?.version, '1.6.2', 'server handshake must report 1.6.2');
 
   const listed = await client.listTools();
   assert.ok([148, 174].includes(listed.tools.length), `unexpected active tool count: ${listed.tools.length}`);
@@ -32,7 +32,7 @@ try {
   const stageResult = await client.callTool({ name: 'listStages', arguments: {} });
   assert.equal(stageResult.isError, undefined, 'read-only listStages smoke returned an MCP error');
 
-  console.log(`stdio-read-only-smoke: passed (v1.6.1, ${listed.tools.length} tools, live read suppressed)`);
+  console.log(`stdio-read-only-smoke: passed (v1.6.2, ${listed.tools.length} tools, live read suppressed)`);
 } finally {
   await client.close();
 }

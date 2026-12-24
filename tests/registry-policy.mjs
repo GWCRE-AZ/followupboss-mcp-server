@@ -13,7 +13,7 @@ delete process.env.FUB_ALLOW_ADMIN_WRITES;
 
 const m = await import('../index.js');
 
-assert.equal(m.VERSION, '1.6.1');
+assert.equal(m.VERSION, '1.6.2');
 assert.equal(m.TOOL_DEFINITIONS.length, 174);
 assert.equal(new Set(m.TOOL_DEFINITIONS.map(tool => tool.name)).size, 174, 'tool names must be unique');
 assert.equal(m.activeTools.length, 174, 'full-access registration should expose every tool');
@@ -47,7 +47,7 @@ const requiredNewTools = [
 for (const name of requiredNewTools) assert.ok(byName.has(name), `missing required tool ${name}`);
 
 const dealProperties = Object.keys(byName.get('listDeals').inputSchema.properties).sort();
-assert.deepEqual(dealProperties, ['includeArchived', 'includeDeleted', 'personId', 'pipelineId', 'status', 'userId']);
+assert.deepEqual(dealProperties, ['autoPaginate', 'includeArchived', 'includeDeleted', 'limit', 'maxRecords', 'offset', 'personId', 'pipelineId', 'status', 'userId']);
 assert.ok(!dealProperties.includes('assignedTo'));
 assert.deepEqual(byName.get('createCall').inputSchema.required, ['personId', 'phone', 'isIncoming']);
 assert.deepEqual(byName.get('createTextMessage').inputSchema.required, ['personId', 'message', 'toNumber', 'fromNumber']);
@@ -75,7 +75,7 @@ assert.equal(m.normalizeToolName('follow_up_boss.about'), 'about');
 assert.equal(m.normalizeToolName('about'), 'about');
 assert.equal(m.normalizeToolName('another_server.about'), 'another_server.about');
 const qualifiedAbout = await m.handleToolCall('follow_up_boss.about', {});
-assert.equal(qualifiedAbout.version, '1.6.1', 'Codex-qualified tool names must dispatch to the existing tool');
+assert.equal(qualifiedAbout.version, '1.6.2', 'Codex-qualified tool names must dispatch to the existing tool');
 
 const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 const server = m.createServer();
@@ -86,7 +86,7 @@ assert.equal(listed.tools.length, 174, 'every full-access tool must register ove
 assert.equal(new Set(listed.tools.map(tool => tool.name)).size, 174);
 const qualifiedCall = await client.callTool({ name: 'follow_up_boss.about', arguments: {} });
 assert.equal(qualifiedCall.isError, undefined);
-assert.match(qualifiedCall.content[0].text, /\"version\": \"1\.6\.1\"/);
+assert.match(qualifiedCall.content[0].text, /\"version\": \"1\.6\.2\"/);
 await client.close();
 
 console.log('registry-policy: 174 unique tools registered; schemas, annotations, and gates passed');

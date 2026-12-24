@@ -43,6 +43,8 @@ import {
   validateCustomFieldValues
 } from './lib/custom-fields.js';
 import { requestWithRetry, runBounded } from './lib/rate-control.js';
+import { signInLimit } from './lib/sign-in-limit.js';
+import { REASSIGN_ON_DELETE, completeUpdate, fixToolSchema, markPartial, shapeArgs } from './lib/request-shape.js';
 
 // ---------------------------------------------------------------------------
 // Load .env file if present (for standalone testing)
@@ -104,8 +106,9 @@ const FUB_SYSTEM = process.env.FUB_SYSTEM || '';
 const FUB_SYSTEM_KEY = process.env.FUB_SYSTEM_KEY || '';
 export const FUB_SYSTEM_CONFIGURED = Boolean(FUB_SYSTEM && FUB_SYSTEM_KEY);
 
-const fubApi = axios.create({
+const fubHttp = axios.create({
   baseURL: FUB_BASE_URL,
+  timeout: 30_000,
   auth: { username: FUB_API_KEY, password: '' },
   headers: {
     'Content-Type': 'application/json',
@@ -114,6 +117,13 @@ const fubApi = axios.create({
     ...(FUB_SYSTEM_KEY ? { 'X-System-Key': FUB_SYSTEM_KEY } : {})
   }
 });
+
+// Every call waits and tries again when FUB says "too many requests" or has a passing outage. A POST is repeated only
+// for "too many requests", which FUB answers before doing anything, so nothing is ever created twice.
+const fubApi = Object.fromEntries(['get', 'post', 'put', 'delete'].map(method => [
+  method,
+  (...methodArgs) => requestWithRetry(() => fubHttp[method](...methodArgs), { method, maxRetries: 3 })
+]));
 
 // MCP orchestration / internal params that must NEVER be forwarded to FUB API.
 // FUB returns 400 if any unknown field is in the body.
@@ -288,17 +298,26 @@ function translateTaskArgs(args, { creating = false } = {}) {
 // ---------------------------------------------------------------------------
 
 async function fubApiWithRetry(method, ...methodArgs) {
-  return requestWithRetry(
-    () => fubApi[method](...methodArgs),
-    { method, maxRetries: 3 }
-  );
+  return fubApi[method](...methodArgs);
 }
 
 // ---------------------------------------------------------------------------
 // Error handling
 // ---------------------------------------------------------------------------
 
+// Results that are really failed FUB calls. The MCP layer marks these as errors, so a client never reads one as success.
+const failedCalls = new WeakSet();
+
+const FORBIDDEN_HINT = 'FUB returned 403 Forbidden. Common causes: (1) feature not enabled on your FUB plan, (2) your API key lacks scope for this resource, (3) action requires account owner permissions. Tools known to require elevated permissions: createTextMessage, listAutomations, createPersonAttachment, createDealAttachment, all webhook tools, and inbox app tools.';
+
 function handleApiError(error) {
+  const failure = describeApiError(error);
+  if (failure.status === 403) failure.hint = FORBIDDEN_HINT;
+  failedCalls.add(failure);
+  return failure;
+}
+
+function describeApiError(error) {
   if (error.response) {
     const status = error.response.status;
     let code = 'fub_api_error';
@@ -318,7 +337,8 @@ function handleApiError(error) {
       details: error.response.data
     };
   }
-  return { error: error.message, code: 'transport_error', retry: error.retry };
+  const code = error.request || error.isAxiosError ? 'transport_error' : 'invalid_request';
+  return { error: error.message, code, retry: error.retry };
 }
 
 // ---------------------------------------------------------------------------
@@ -2722,7 +2742,7 @@ export const LIST_TOOL_SPECS = Object.freeze({
   listSmartLists: { path: '/smartLists', keys: ['smartLists', 'smartlists'], paginated: true },
   listActionPlans: { path: '/actionPlans', keys: ['actionPlans', 'actionplans'], paginated: true },
   listActionPlansPeople: { path: '/actionPlansPeople', keys: ['actionPlansPeople', 'actionplanspeople'], paginated: true },
-  listAutomations: { path: '/automations', keys: ['automations'], paginated: true },
+  listAutomations: { path: '/automations', keys: ['automations', 'automationsnew', 'automationsNew'], paginated: true },
   listAutomationsPeople: { path: '/automationsPeople', keys: ['automationsPeople', 'automationspeople'], paginated: true },
   listTemplates: { path: '/templates', keys: ['templates'], paginated: true },
   listTextMessageTemplates: { path: '/textMessageTemplates', keys: ['textMessageTemplates', 'textmessagetemplates'], paginated: true },
@@ -2736,7 +2756,7 @@ export const LIST_TOOL_SPECS = Object.freeze({
   listAppointmentOutcomes: { path: '/appointmentOutcomes', keys: ['appointmentOutcomes', 'appointmentoutcomes'], paginated: true },
   listWebhooks: { path: '/webhooks', keys: ['webhooks'], paginated: true },
   listPipelines: { path: '/pipelines', keys: ['pipelines'], paginated: true },
-  listDeals: { path: '/deals', keys: ['deals'], paginated: false },
+  listDeals: { path: '/deals', keys: ['deals'], paginated: true },
   listDealCustomFields: { path: '/dealCustomFields', keys: ['dealCustomFields', 'dealcustomfields'], paginated: true },
   listGroups: { path: '/groups', keys: ['groups'], paginated: true },
   listRoundRobinGroups: { path: '/groups/roundRobin', keys: ['groups'], paginated: false },
@@ -2771,18 +2791,18 @@ const LIST_TOOL_EXTRA_PROPERTIES = {
 function enrichToolDefinition(tool) {
   const spec = LIST_TOOL_SPECS[tool.name];
   const extras = LIST_TOOL_EXTRA_PROPERTIES[tool.name] || {};
-  if (!spec && Object.keys(extras).length === 0) return tool;
+  if (!spec && Object.keys(extras).length === 0) return fixToolSchema(tool);
   const pagination = spec?.paginated ? {
     autoPaginate: { type: 'boolean', default: false, description: 'Fetch successive pages automatically' },
     maxRecords: { type: 'integer', minimum: 1, maximum: 5000, default: 500, description: 'Hard cap for auto-pagination' }
   } : {};
-  return {
+  return fixToolSchema({
     ...tool,
     inputSchema: {
       ...tool.inputSchema,
       properties: { ...(tool.inputSchema?.properties || {}), ...extras, ...pagination }
     }
-  };
+  }, { paginated: Boolean(spec?.paginated) });
 }
 
 export const TOOL_DEFINITIONS = applyToolPolicies(BASE_TOOL_DEFINITIONS.map(enrichToolDefinition));
@@ -2804,24 +2824,32 @@ async function autoPaginateList(name, rawArgs) {
   const spec = LIST_TOOL_SPECS[name];
   if (!spec?.paginated) throw new Error(`${name} does not support auto-pagination.`);
   const maxRecords = Math.max(1, Math.min(Number(rawArgs.maxRecords) || 500, 5000));
-  const { autoPaginate, maxRecords: _max, next: _next, ...supplied } = rawArgs;
-  let params = name === 'listPeople' ? flattenPeopleCustomFilters(supplied) : supplied;
-  const pageSize = Math.max(1, Math.min(Number(params.limit) || 100, 100, maxRecords));
-  let offset = Math.max(0, Number(params.offset) || 0);
+  const { limit, offset, next, ...supplied } = shapeArgs(name, stripMetaParams(rawArgs));
+  const params = name === 'listPeople' ? flattenPeopleCustomFilters(supplied) : supplied;
+  const pageSize = Math.max(1, Math.min(Number(rawArgs.limit) || 100, 100, maxRecords));
+  const start = Math.max(0, Number(offset) || 0);
+  // FUB refuses offsets of 2,000 and up. Its "next" marker has no such limit, but only follows the default sort, so
+  // offsets are used for the first pages and "next" takes over whenever FUB returns one.
+  let position = next ? { next } : { offset: start };
   const records = [];
   let lastMetadata = null;
   let pages = 0;
+  let more = false;
 
   while (records.length < maxRecords) {
-    const response = await fubApiWithRetry('get', spec.path, {
-      params: { ...params, limit: Math.min(pageSize, maxRecords - records.length), offset }
-    });
+    const want = Math.min(pageSize, maxRecords - records.length);
+    const response = await fubApi.get(spec.path, { params: { ...params, limit: want, ...position } });
     const page = responseCollection(response.data, spec.keys);
-    records.push(...page.slice(0, maxRecords - records.length));
+    records.push(...page.slice(0, want));
     lastMetadata = response.data?._metadata || null;
     pages += 1;
-    if (page.length < pageSize) break;
-    offset += page.length;
+    const total = Number(lastMetadata?.total);
+    const seen = start + records.length;
+    more = page.length >= want && !(Number.isFinite(total) && !next && seen >= total);
+    if (!more) break;
+    if (lastMetadata?.next) position = { next: lastMetadata.next };
+    else if (seen >= 2000) break;
+    else position = { offset: seen };
   }
 
   if (name === 'listCalls') records.forEach(redactRecordingUrl);
@@ -2832,7 +2860,7 @@ async function autoPaginateList(name, rawArgs) {
       pages,
       count: records.length,
       maxRecords,
-      truncated: records.length >= maxRecords,
+      truncated: more,
       lastPage: lastMetadata
     }
   };
@@ -2971,9 +2999,27 @@ export async function handleToolCall(name, rawArgs) {
     throw new Error('This administrative tool is disabled. Set FUB_ALLOW_ADMIN_WRITES=true only after explicitly authorizing schema/account changes.');
   }
   if (SYSTEM_TOOL_NAMES.has(name)) requireSystemCreds(name);
-  if (rawArgs?.autoPaginate) return autoPaginateList(name, rawArgs);
-  const args = stripMetaParams(rawArgs);
   try {
+    if (rawArgs?.autoPaginate) return await autoPaginateList(name, rawArgs);
+    const args = shapeArgs(name, stripMetaParams(rawArgs || {}));
+    const result = await dispatchTool(name, args);
+    return LIST_TOOL_SPECS[name] ? markPartial(result, LIST_TOOL_SPECS[name].keys) : result;
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+const readRecord = async path => (await fubApi.get(path)).data;
+
+function reassignTo(name, args) {
+  const rule = REASSIGN_ON_DELETE[name];
+  if (args[rule.key] === undefined) {
+    throw new Error(`${name} needs ${rule.key}: ${rule.what}. Follow Up Boss will not delete it without one.`);
+  }
+  return { params: { [rule.key]: args[rule.key] } };
+}
+
+async function dispatchTool(name, args) {
     switch (name) {
 
     // ==================== META (about + help) ====================
@@ -3219,7 +3265,7 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deleteUser': {
-      await fubApi.delete(`/users/${args.id}`);
+      await fubApi.delete(`/users/${args.id}`, reassignTo('deleteUser', args));
       return { success: true, message: `User ${args.id} deleted` };
     }
 
@@ -3256,7 +3302,7 @@ export async function handleToolCall(name, rawArgs) {
     case 'listAutomations': {
       requireSystemCreds('listAutomations');
       const response = await fubApi.get('/automations', { params: args });
-      return { automations: response.data.automations, _metadata: response.data._metadata };
+      return { automations: responseCollection(response.data, LIST_TOOL_SPECS.listAutomations.keys), _metadata: response.data._metadata };
     }
     case 'getAutomation': {
       requireSystemCreds('getAutomation');
@@ -3299,7 +3345,8 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'updateTemplate': {
-      const { id, ...body } = args;
+      const { id, ...rest } = args;
+      const body = await completeUpdate(name, id, rest, readRecord);
       const response = await fubApi.put(`/templates/${id}`, body);
       return response.data;
     }
@@ -3326,7 +3373,8 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'updateTextMessageTemplate': {
-      const { id, ...body } = args;
+      const { id, ...rest } = args;
+      const body = await completeUpdate(name, id, rest, readRecord);
       const response = await fubApi.put(`/textMessageTemplates/${id}`, body);
       return response.data;
     }
@@ -3408,7 +3456,7 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deleteStage': {
-      await fubApi.delete(`/stages/${args.id}`);
+      await fubApi.delete(`/stages/${args.id}`, reassignTo('deleteStage', args));
       return { success: true, message: `Stage ${args.id} deleted` };
     }
 
@@ -3454,7 +3502,7 @@ export async function handleToolCall(name, rawArgs) {
     }
     case 'updateAppointment': {
       const { id, sendInvitation, ...rest } = args;
-      const body = translateAppointmentArgs(rest);
+      const body = await completeUpdate(name, id, translateAppointmentArgs(rest), readRecord);
       const response = await fubApi.put(`/appointments/${id}`, body, { params: sendInvitation !== undefined ? { sendInvitation } : {} });
       return response.data;
     }
@@ -3482,7 +3530,7 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deleteAppointmentType': {
-      await fubApi.delete(`/appointmentTypes/${args.id}`);
+      await fubApi.delete(`/appointmentTypes/${args.id}`, reassignTo('deleteAppointmentType', args));
       return { success: true, message: `Appointment type ${args.id} deleted` };
     }
 
@@ -3505,7 +3553,7 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deleteAppointmentOutcome': {
-      await fubApi.delete(`/appointmentOutcomes/${args.id}`);
+      await fubApi.delete(`/appointmentOutcomes/${args.id}`, reassignTo('deleteAppointmentOutcome', args));
       return { success: true, message: `Appointment outcome ${args.id} deleted` };
     }
 
@@ -3651,7 +3699,8 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'updateGroup': {
-      const { id, ...body } = args;
+      const { id, ...rest } = args;
+      const body = await completeUpdate(name, id, rest, readRecord);
       const response = await fubApi.put(`/groups/${id}`, body);
       return response.data;
     }
@@ -3679,7 +3728,7 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deleteTeam': {
-      await fubApi.delete(`/teams/${args.id}`);
+      await fubApi.delete(`/teams/${args.id}`, { params: args.moveToTeamId !== undefined ? { moveToTeamId: args.moveToTeamId } : {} });
       return { success: true, message: `Team ${args.id} deleted` };
     }
 
@@ -3708,7 +3757,7 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deletePond': {
-      await fubApi.delete(`/ponds/${args.id}`);
+      await fubApi.delete(`/ponds/${args.id}`, reassignTo('deletePond', args));
       return { success: true, message: `Pond ${args.id} deleted` };
     }
 
@@ -3819,8 +3868,8 @@ export async function handleToolCall(name, rawArgs) {
       return response.data;
     }
     case 'deleteReaction': {
-      const { refType, refId } = args;
-      await fubApi.delete(`/reactions/${refType}/${refId}`);
+      const { refType, refId, emoji } = args;
+      await fubApi.delete(`/reactions/${refType}/${refId}`, { params: emoji !== undefined ? { emoji } : {} });
       return { success: true, message: 'Reaction deleted' };
     }
 
@@ -3843,17 +3892,26 @@ export async function handleToolCall(name, rawArgs) {
       return { success: true, message: `Tag "${args.tag}" removed`, removedTag: args.tag, remainingTags: newTags };
     }
     case 'getPersonByEmail': {
-      const response = await fubApiWithRetry('get', '/people', { params: { email: args.email, limit: 1 } });
+      const response = await fubApiWithRetry('get', '/people', { params: { email: args.email, limit: 100 } });
       const people = response.data.people || [];
       if (people.length === 0) {
         return { found: false, message: `No person found with email ${args.email}` };
+      }
+      if (people.length > 1) {
+        return {
+          found: true,
+          ambiguous: true,
+          message: `${people.length} contacts share this email address. Pick one by id before changing anything.`,
+          matches: people.map(({ id, name: fullName, stage, updated }) => ({ id, name: fullName, stage, updated })),
+          person: people[0]
+        };
       }
       return { found: true, person: people[0] };
     }
     case 'searchPeopleByTag': {
       const { tags, ...params } = args;
       const response = await fubApiWithRetry('get', '/people', { params: { tags, ...params } });
-      return { people: response.data.people, _metadata: response.data._metadata };
+      return markPartial({ people: response.data.people, _metadata: response.data._metadata }, ['people']);
     }
     case 'bulkUpdatePeople': {
       const { ids, updates, mergeTags, expectedUpdatedAtById = {}, concurrency, dryRun = true } = args;
@@ -3879,21 +3937,19 @@ export async function handleToolCall(name, rawArgs) {
       return { dryRun, total: ids.length, succeeded, failed: ids.length - succeeded, results };
     }
     case 'listAvailableTags': {
-      const scanLimit = Math.min(args.limit || 500, 500);
-      const allTags = new Set();
-      let offset = 0;
-      const pageSize = 100;
-      while (offset < scanLimit) {
-        const response = await fubApiWithRetry('get', '/people', { params: { limit: pageSize, offset, fields: 'tags' } });
-        const people = response.data.people || [];
-        if (people.length === 0) break;
-        for (const person of people) {
-          if (person.tags) person.tags.forEach(t => allTags.add(t));
-        }
-        offset += pageSize;
+      const allTags = new Map();
+      const scan = await autoPaginateList('listPeople', { fields: 'id,tags', limit: 100, maxRecords: args.limit || 5000 });
+      for (const person of scan.people) {
+        for (const tag of person.tags || []) allTags.set(tag, (allTags.get(tag) || 0) + 1);
       }
-      const sorted = [...allTags].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
-      return { count: sorted.length, tags: sorted, contactsScanned: offset };
+      const sorted = [...allTags.keys()].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+      return {
+        count: sorted.length,
+        tags: sorted,
+        contactsPerTag: Object.fromEntries(sorted.map(tag => [tag, allTags.get(tag)])),
+        contactsScanned: scan.people.length,
+        complete: !scan._metadata.truncated
+      };
     }
     case 'getCapabilityStatus': {
       const [identityResult, meResult] = await Promise.allSettled([
@@ -3976,11 +4032,8 @@ export async function handleToolCall(name, rawArgs) {
     }
 
     default:
-      return { error: `Unknown tool: ${name}` };
+      throw new Error(`Unknown tool: ${name}`);
     }
-  } catch (error) {
-    return handleApiError(error);
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -4053,6 +4106,7 @@ export function createServer(opts = {}) {
       }
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        ...(result && typeof result === 'object' && failedCalls.has(result) ? { isError: true } : {})
       };
     } catch (error) {
       const status = error.response?.status;
@@ -4060,9 +4114,7 @@ export function createServer(opts = {}) {
         || error.response?.data?.error?.errorMessage
         || error.message;
       const payload = { error: apiMsg, status };
-      if (status === 403) {
-        payload.hint = 'FUB returned 403 Forbidden. Common causes: (1) feature not enabled on your FUB plan, (2) your API key lacks scope for this resource, (3) action requires account owner permissions. Tools known to require elevated permissions: createTextMessage, listAutomations, createPersonAttachment, createDealAttachment, all webhook tools, and inbox app tools.';
-      }
+      if (status === 403) payload.hint = FORBIDDEN_HINT;
       if (error.response?.data) payload.details = error.response.data;
       return {
         content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
@@ -4109,6 +4161,7 @@ export async function startHttp(opts = {}) {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
   app.use(express.urlencoded({ extended: false }));
+  app.use('/oauth/authorize', signInLimit());
 
   // OAuth clients + access tokens persist to disk so a server restart
   // (redeploy, crash, host reboot) does not force every connected client to
@@ -4400,6 +4453,11 @@ export async function startHttp(opts = {}) {
   app.post('/mcp', requireAuth, async (req, res) => {
     const sessionId = req.headers['mcp-session-id'];
     let transport = sessionId ? transports.get(sessionId) : undefined;
+    const starting = [].concat(req.body ?? []).some(message => message?.method === 'initialize');
+    if (!transport && sessionId && !starting) {
+      // The server restarted or the session went idle. 404 is how MCP tells the client to start a new one by itself.
+      return res.status(404).json({ jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null });
+    }
     if (!transport) {
       const mcpServer = createServer(opts);
       transport = new StreamableHTTPServerTransport({

@@ -1,5 +1,5 @@
 {
-  "version": "1.6.1",
+  "version": "1.6.2",
   "officialOperationCount": 156,
   "coveredOfficialOperationCount": 156,
   "toolCount": 174,
@@ -2120,9 +2120,7 @@
         "idempotentHint": true,
         "openWorldHint": true
       },
-      "officialOperations": [
-        "GET /people"
-      ]
+      "officialOperations": []
     },
     {
       "name": "getCapabilityStatus",

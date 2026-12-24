@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## v1.6.2 (2026-12-23)
+
+### Fixed
+
+- `deleteStage`, `deletePond`, `deleteUser`, `deleteAppointmentType` and `deleteAppointmentOutcome` now pass on where
+  the records go, which FUB requires. Without it they stop with a plain message instead of a failed call.
+  `deleteTeam` can move its members first, and `deleteReaction` can name the emoji.
+- `listAutomations` returns the automations. FUB names that list `automationsnew`.
+- Field names FUB really accepts: `users` on groups, `message` on text templates, `mergePersonId` on `mergeTemplate`,
+  `emEvents` on `createEmEvent`, `body` on `createReaction`. The older names still work and are translated.
+- Tool descriptions list the fields that were missing, such as pipeline `stages`, pond `userId` and `userIds`, team
+  `userIds`, group `distribution`, and `closedStage` (sent as false when left out).
+- `updateTemplate`, `updateTextMessageTemplate`, `updateGroup` and `updateAppointment` read the current record and fill
+  in what FUB insists on, so one field can be changed by itself.
+- A failed FUB call is marked as an error, with the hint for "permission denied". It used to look like a normal result.
+- Setup lists (stages, groups, custom fields and so on) return up to 100 rows, not 10. Any list that is only part of
+  what is there says so. `listDeals` can page.
+- Auto-paging follows FUB's `next` marker past 2,000 rows, and `truncated` is true only when something was left out.
+- `listAvailableTags` checks every contact, not the first 500, and counts contacts per tag.
+- `getPersonByEmail` says when several contacts share the address.
+- Every call waits and tries again when FUB is busy, and gives up after 30 seconds without an answer.
+
+### Security
+
+- Wrong passwords on the public sign-in page are limited to 8 per address and 60 in total every 15 minutes.
+- Dependencies updated to versions without known vulnerabilities.
+
 ## v1.6.1 — 2026-09-01
 
 ### Fixed

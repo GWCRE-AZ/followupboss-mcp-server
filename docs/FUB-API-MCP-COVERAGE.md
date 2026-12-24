@@ -2,11 +2,11 @@
 
 Generated from the implementation and the official FUB AI-readable documentation index. Do not edit counts or rows by hand.
 
-- MCP version: 1.6.1
+- MCP version: 1.6.2
 - Official HTTP operations: **156**
 - Official operations with a matching implemented method/path: **156/156**
 - Registered MCP tools: **174** (174 unique names)
-- MCP-only compatibility, safety, bulk, diagnostic, and convenience tools: **10**
+- MCP-only compatibility, safety, bulk, diagnostic, and convenience tools: **11**
 
 Coverage means the implementation contains a matching HTTP method and normalized official path. Schema and behavioral correctness are enforced separately by automated tests. Registered-system endpoints may be covered but unavailable until legitimate FUB system credentials are configured.
 
@@ -91,7 +91,7 @@ Coverage means the implementation contains a matching HTTP method and normalized
 | DELETE | `/notes/{id}` | `deleteNote` | Covered | [official](https://docs.followupboss.com/reference/notes-id-delete) |
 | GET | `/notes/{id}` | `getNote` | Covered | [official](https://docs.followupboss.com/reference/notes-id-get) |
 | PUT | `/notes/{id}` | `updateNote` | Covered | [official](https://docs.followupboss.com/reference/notes-id-put) |
-| GET | `/people` | `getPersonByEmail`, `listAvailableTags`, `listPeople`, `searchPeopleByTag` | Covered | [official](https://docs.followupboss.com/reference/people-get) |
+| GET | `/people` | `getPersonByEmail`, `listPeople`, `searchPeopleByTag` | Covered | [official](https://docs.followupboss.com/reference/people-get) |
 | POST | `/people` | `createPerson` | Covered | [official](https://docs.followupboss.com/reference/people-post) |
 | DELETE | `/people/{id}` | `deletePerson` | Covered | [official](https://docs.followupboss.com/reference/people-id-delete) |
 | GET | `/people/{id}` | `bulkUpdatePeople`, `getPerson`, `removeTagFromPerson` | Covered | [official](https://docs.followupboss.com/reference/people-id-get) |
@@ -172,6 +172,7 @@ Coverage means the implementation contains a matching HTTP method and normalized
 ## MCP-only and compatibility tools
 
 - `listNotes` — List notes, optionally filtered by personId
+- `listAvailableTags` — Discover tags used in your FUB account by scanning recent contacts. Returns unique tags sorted alphabetically. Note: scans up to 500 contacts so may not find rarely-used tags.
 - `resolveCustomFieldNames` — Resolve person or deal custom-field labels/API names to the exact FUB custom* API names and types. Read-only.
 - `validatePersonCustomFields` — Resolve and type-check person custom-field values without writing. Optionally include a personId to show current values and conflicts.
 - `setPersonCustomFields` — Safely set or change validated person custom-field values. Defaults to dry-run; pass dryRun=false to write. Supports expected-value conflict detection and null clearing.
